@@ -370,6 +370,32 @@ class ReportTest(unittest.TestCase):
 
                 self.assert_rejected(data, "Zeile 3: nicht lesbar")
 
+    def test_surplus_fields_name_the_line(self):
+        for line in ("01.01.2026;12;50;Essen", "01.01.2026;1,00;Essen;;x"):
+            with self.subTest(line=line):
+                self.assert_rejected(
+                    csv_bytes("01.01.2026;1,00;Essen", line), "Zeile 3: zu viele Felder"
+                )
+
+    def test_trailing_empty_fields_change_nothing(self):
+        entry = "01.01.2026;1,00;Essen"
+
+        self.assertEqual(
+            report(csv_bytes(entry + ";; ;")),
+            report(csv_bytes(entry)),
+        )
+
+    def test_empty_names_at_the_end_of_the_header_do_not_allow_surplus_fields(self):
+        self.assert_rejected(
+            csv_bytes("01.01.2026;12;50;Essen", header=HEADER + ";; "),
+            "Zeile 2: zu viele Felder",
+        )
+
+    def test_a_column_without_a_name_before_a_named_one_still_counts(self):
+        data = csv_bytes("01.01.2026;x;1,00;Essen", header="Datum;;Betrag;Kategorie")
+
+        self.assertEqual(words(report(data))[1], ["Essen", "1,00"])
+
 
 def run_program(*arguments):
     return subprocess.run(

@@ -76,12 +76,13 @@ def report(data: bytes) -> str:
     line, names = next(lines, (1, []))
     header = [name.strip().casefold() for name in names]
     _check_columns(header, line)
-    rows = (
-        (number, dict(zip_longest(header, fields, fillvalue="")))
-        for number, fields in lines
-    )
+    # Excel may pad the header with empty names; those are not columns.
+    width = max(index for index, name in enumerate(header, 1) if name)
     months: dict[tuple[int, int], dict[str, tuple[str, Decimal]]] = {}
-    for number, row in rows:
+    for number, fields in lines:
+        if any(field.strip() for field in fields[width:]):
+            raise InputError(f"Zeile {number}: zu viele Felder")
+        row = dict(zip_longest(header, fields, fillvalue=""))
         try:
             date = datetime.strptime(row["datum"].strip(), "%d.%m.%Y")
         except ValueError:
