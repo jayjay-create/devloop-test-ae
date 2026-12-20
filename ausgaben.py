@@ -1,3 +1,4 @@
+import codecs
 import csv
 import io
 import re
@@ -40,7 +41,8 @@ def _decode(data: bytes) -> str:
     except UnicodeDecodeError:
         pass
     try:
-        return data.decode("cp1252")
+        # A byte order mark would otherwise end up in the first column name.
+        return data.removeprefix(codecs.BOM_UTF8).decode("cp1252")
     except UnicodeDecodeError:
         raise InputError("Die Datei ist weder UTF-8 noch Windows-kodiert") from None
 

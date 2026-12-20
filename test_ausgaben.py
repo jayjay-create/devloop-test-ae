@@ -217,7 +217,8 @@ class ReportTest(unittest.TestCase):
         for date in ("31.02.2026", "2026-12-31", ""):
             with self.subTest(date=date):
                 self.assert_rejected(
-                    csv_bytes(f"{date};1,00;Essen"), "Zeile 2: Datum ungültig"
+                    csv_bytes("01.01.2026;1,00;Essen", f"{date};1,00;Essen"),
+                    "Zeile 3: Datum ungültig",
                 )
 
     def test_blanks_around_a_date_are_ignored(self):
@@ -229,7 +230,9 @@ class ReportTest(unittest.TestCase):
     def test_an_empty_category_names_the_line(self):
         for line in ("01.01.2026;1,00;", "01.01.2026;1,00;  ", "01.01.2026;1,00"):
             with self.subTest(line=line):
-                self.assert_rejected(csv_bytes(line), "Zeile 2: Kategorie fehlt")
+                self.assert_rejected(
+                    csv_bytes("01.01.2026;1,00;Essen", line), "Zeile 3: Kategorie fehlt"
+                )
 
     def test_a_line_that_lacks_its_last_fields_names_the_line(self):
         self.assert_rejected(csv_bytes("01.01.2026"), "Zeile 2: Betrag ungültig")
@@ -243,6 +246,9 @@ class ReportTest(unittest.TestCase):
 
     def test_an_amount_with_a_decimal_point_is_rejected(self):
         self.assert_amount_rejected("12.50", "-12.50")
+
+    def test_an_amount_with_misplaced_dots_or_no_digits_is_rejected(self):
+        self.assert_amount_rejected("1234.567", "1.23,45", ".5", "1_000", "1e3", "NaN")
 
     def test_an_amount_with_more_than_two_decimals_is_rejected(self):
         self.assert_amount_rejected("12,500", "-0,001", "1.234,567")
@@ -325,6 +331,20 @@ class ReportTest(unittest.TestCase):
 
         self.assert_rejected(data, "Zeile 2: Betrag ungültig")
 
+    def test_line_numbers_go_on_after_a_record_over_several_lines(self):
+        data = csv_bytes(
+            '01.01.2026;1,00;Essen;"eins\r\nzwei"',
+            "02.01.2026;zwölf;Essen;",
+            header="Datum;Betrag;Kategorie;Notiz",
+        )
+
+        self.assert_rejected(data, "Zeile 4: Betrag ungültig")
+
+    def test_a_cp1252_line_after_a_utf8_bom_does_not_hide_the_header(self):
+        data = b"\xef\xbb\xbf" + csv_bytes("01.01.2026;1,00;Büro", encoding="cp1252")
+
+        self.assertEqual(words(report(data))[1], ["Büro", "1,00"])
+
     def test_bytes_that_neither_encoding_decodes_are_rejected(self):
         data = csv_bytes("01.01.2026;1,00;Essen") + b"\x81\r\n"
 
@@ -378,6 +398,14 @@ class CommandLineTest(unittest.TestCase):
             run = run_program(path)
 
         self.assertEqual(run.stderr, f"Datei kann nicht gelesen werden: {path}\n")
+        self.assertEqual(run.stdout, "")
+        self.assertEqual(run.returncode, 1)
+
+    def test_a_path_that_cannot_be_read_is_named_and_exits_1(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run = run_program(Path(directory))
+
+        self.assertEqual(run.stderr, f"Datei kann nicht gelesen werden: {directory}\n")
         self.assertEqual(run.stdout, "")
         self.assertEqual(run.returncode, 1)
 
