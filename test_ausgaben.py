@@ -213,6 +213,19 @@ class ReportTest(unittest.TestCase):
 
         self.assert_rejected(data, "Zeile 3: Betrag ungültig")
 
+    def test_an_invalid_date_names_the_line(self):
+        for date in ("31.02.2026", "2026-12-31", ""):
+            with self.subTest(date=date):
+                self.assert_rejected(
+                    csv_bytes(f"{date};1,00;Essen"), "Zeile 2: Datum ungültig"
+                )
+
+    def test_blanks_around_a_date_are_ignored(self):
+        self.assertEqual(
+            report(csv_bytes(" 31.12.2026 ;1,00;Essen")),
+            report(csv_bytes("31.12.2026;1,00;Essen")),
+        )
+
 
 
 class CommandLineTest(unittest.TestCase):

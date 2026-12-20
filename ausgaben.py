@@ -37,7 +37,10 @@ def report(data: bytes) -> str:
     rows = ((number, dict(zip(header, fields))) for number, fields in lines)
     months: dict[tuple[int, int], dict[str, tuple[str, Decimal]]] = {}
     for number, row in rows:
-        date = datetime.strptime(row["datum"], "%d.%m.%Y")
+        try:
+            date = datetime.strptime(row["datum"].strip(), "%d.%m.%Y")
+        except ValueError:
+            raise InputError(f"Zeile {number}: Datum ungültig") from None
         sums = months.setdefault((date.year, date.month), {})
         name = row["kategorie"].strip()
         first_spelling, total = sums.get(name.casefold(), (name, Decimal(0)))
