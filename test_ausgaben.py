@@ -25,64 +25,86 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(output, "12.2026\n  Essen  12,50\n  Summe  12,50\n")
 
     def test_months_run_from_oldest_to_newest_across_years(self):
-        output = report(csv_bytes(
-            "05.01.2026;1,00;Essen",
-            "31.12.2025;2,00;Essen",
-            "01.02.2026;3,00;Essen",
-        ))
+        output = report(
+            csv_bytes(
+                "05.01.2026;1,00;Essen",
+                "31.12.2025;2,00;Essen",
+                "01.02.2026;3,00;Essen",
+            )
+        )
 
         headings = [line for line in output.splitlines() if line[:1].isdigit()]
         self.assertEqual(headings, ["12.2025", "01.2026", "02.2026"])
 
     def test_each_month_ends_with_the_sum_of_its_categories(self):
-        output = report(csv_bytes(
-            "01.01.2026;10,10;Essen",
-            "02.01.2026;0,20;Miete",
-            "03.01.2026;5,00;Essen",
-            "01.02.2026;7,00;Essen",
-        ))
+        output = report(
+            csv_bytes(
+                "01.01.2026;10,10;Essen",
+                "02.01.2026;0,20;Miete",
+                "03.01.2026;5,00;Essen",
+                "01.02.2026;7,00;Essen",
+            )
+        )
 
-        self.assertEqual(words(output), [
-            ["01.2026"], ["Essen", "15,10"], ["Miete", "0,20"], ["Summe", "15,30"],
-            [],
-            ["02.2026"], ["Essen", "7,00"], ["Summe", "7,00"],
-        ])
+        self.assertEqual(
+            words(output),
+            [
+                ["01.2026"],
+                ["Essen", "15,10"],
+                ["Miete", "0,20"],
+                ["Summe", "15,30"],
+                [],
+                ["02.2026"],
+                ["Essen", "7,00"],
+                ["Summe", "7,00"],
+            ],
+        )
 
     def test_categories_run_by_sum_and_equal_sums_by_name(self):
-        output = report(csv_bytes(
-            "01.01.2026;1,00;Kino",
-            "02.01.2026;5,00;Obst",
-            "03.01.2026;5,00;bahn",
-            "04.01.2026;9,00;Miete",
-        ))
+        output = report(
+            csv_bytes(
+                "01.01.2026;1,00;Kino",
+                "02.01.2026;5,00;Obst",
+                "03.01.2026;5,00;bahn",
+                "04.01.2026;9,00;Miete",
+            )
+        )
 
         names = [line[0] for line in words(output)[1:-1]]
         self.assertEqual(names, ["Miete", "bahn", "Obst", "Kino"])
 
     def test_a_negative_amount_lowers_the_sum_of_its_category(self):
-        output = report(csv_bytes(
-            "01.01.2026;50,00;Kleidung",
-            "02.01.2026;-20,00;Kleidung",
-        ))
+        output = report(
+            csv_bytes(
+                "01.01.2026;50,00;Kleidung",
+                "02.01.2026;-20,00;Kleidung",
+            )
+        )
 
         self.assertEqual(words(output)[1:], [["Kleidung", "30,00"], ["Summe", "30,00"]])
 
     def test_case_and_surrounding_blanks_do_not_split_a_category(self):
-        output = report(csv_bytes(
-            "01.01.2026;1,00; Essen ",
-            "02.01.2026;2,00;essen ",
-            "03.01.2026;4,00;  ESSEN",
-        ))
+        output = report(
+            csv_bytes(
+                "01.01.2026;1,00; Essen ",
+                "02.01.2026;2,00;essen ",
+                "03.01.2026;4,00;  ESSEN",
+            )
+        )
 
         self.assertEqual(output, "01.2026\n  Essen  7,00\n  Summe  7,00\n")
 
     def test_columns_are_found_by_name_in_any_order_and_others_ignored(self):
-        output = report(csv_bytes(
-            "Essen;Bäcker;4,50;31.12.2026",
-            header=" kategorie ;Notiz;BETRAG; datum",
-        ))
+        output = report(
+            csv_bytes(
+                "Essen;Bäcker;4,50;31.12.2026",
+                header=" kategorie ;Notiz;BETRAG; datum",
+            )
+        )
 
-        self.assertEqual(words(output), [["12.2026"], ["Essen", "4,50"], ["Summe", "4,50"]])
+        self.assertEqual(
+            words(output), [["12.2026"], ["Essen", "4,50"], ["Summe", "4,50"]]
+        )
 
     def test_utf8_with_bom_and_cp1252_give_the_same_output(self):
         entry = "31.12.2026;4,50;Bücher – 5€"
@@ -95,7 +117,9 @@ class ReportTest(unittest.TestCase):
     def test_amounts_are_read_and_printed_with_a_thousands_separator(self):
         output = report(csv_bytes("01.01.2026;1.234,56;Miete"))
 
-        self.assertEqual(words(output)[1:], [["Miete", "1.234,56"], ["Summe", "1.234,56"]])
+        self.assertEqual(
+            words(output)[1:], [["Miete", "1.234,56"], ["Summe", "1.234,56"]]
+        )
 
     def test_empty_lines_and_lines_of_semicolons_change_nothing(self):
         entry = "01.01.2026;1,00;Essen"
@@ -114,30 +138,42 @@ class ReportTest(unittest.TestCase):
         )
 
     def test_a_category_with_only_refunds_comes_last(self):
-        output = report(csv_bytes(
-            "01.01.2026;-20,00;Retoure",
-            "02.01.2026;10,00;Essen",
-            "03.01.2026;5,00;Kino",
-        ))
+        output = report(
+            csv_bytes(
+                "01.01.2026;-20,00;Retoure",
+                "02.01.2026;10,00;Essen",
+                "03.01.2026;5,00;Kino",
+            )
+        )
 
-        self.assertEqual(words(output)[1:], [
-            ["Essen", "10,00"], ["Kino", "5,00"], ["Retoure", "-20,00"], ["Summe", "-5,00"],
-        ])
+        self.assertEqual(
+            words(output)[1:],
+            [
+                ["Essen", "10,00"],
+                ["Kino", "5,00"],
+                ["Retoure", "-20,00"],
+                ["Summe", "-5,00"],
+            ],
+        )
 
     def test_a_quoted_field_may_hold_a_semicolon(self):
-        output = report(csv_bytes(
-            '01.01.2026;"Brot; Milch";3,00;Essen',
-            header="Datum;Notiz;Betrag;Kategorie",
-        ))
+        output = report(
+            csv_bytes(
+                '01.01.2026;"Brot; Milch";3,00;Essen',
+                header="Datum;Notiz;Betrag;Kategorie",
+            )
+        )
 
         self.assertEqual(words(output)[1:], [["Essen", "3,00"], ["Summe", "3,00"]])
 
     def test_sums_are_exact_so_that_equal_sums_are_ordered_by_name(self):
-        output = report(csv_bytes(
-            "01.01.2026;0,30;Bahn",
-            "02.01.2026;0,10;Obst",
-            "03.01.2026;0,20;Obst",
-        ))
+        output = report(
+            csv_bytes(
+                "01.01.2026;0,30;Bahn",
+                "02.01.2026;0,10;Obst",
+                "03.01.2026;0,20;Obst",
+            )
+        )
 
         self.assertEqual([line[0] for line in words(output)[1:-1]], ["Bahn", "Obst"])
 
@@ -145,22 +181,27 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(report(csv_bytes()), "")
 
     def test_names_and_amounts_line_up_across_months(self):
-        output = report(csv_bytes(
-            "01.01.2026;1.200,00;Miete",
-            "02.01.2026;3,50;Haushaltswaren",
-            "01.02.2026;7,00;Kino",
-        ))
+        output = report(
+            csv_bytes(
+                "01.01.2026;1.200,00;Miete",
+                "02.01.2026;3,50;Haushaltswaren",
+                "01.02.2026;7,00;Kino",
+            )
+        )
 
-        self.assertEqual(output, (
-            "01.2026\n"
-            "  Miete           1.200,00\n"
-            "  Haushaltswaren      3,50\n"
-            "  Summe           1.203,50\n"
-            "\n"
-            "02.2026\n"
-            "  Kino                7,00\n"
-            "  Summe               7,00\n"
-        ))
+        self.assertEqual(
+            output,
+            (
+                "01.2026\n"
+                "  Miete           1.200,00\n"
+                "  Haushaltswaren      3,50\n"
+                "  Summe           1.203,50\n"
+                "\n"
+                "02.2026\n"
+                "  Kino                7,00\n"
+                "  Summe               7,00\n"
+            ),
+        )
 
 
 class CommandLineTest(unittest.TestCase):
@@ -171,7 +212,10 @@ class CommandLineTest(unittest.TestCase):
 
             run = subprocess.run(
                 [sys.executable, Path(__file__).with_name("ausgaben.py"), path],
-                capture_output=True, encoding="utf-8", timeout=60,
+                capture_output=True,
+                check=False,
+                encoding="utf-8",
+                timeout=60,
             )
 
         self.assertEqual(run.stdout, "12.2026\n  Essen  12,50\n  Summe  12,50\n")

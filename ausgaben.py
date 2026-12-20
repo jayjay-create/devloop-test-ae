@@ -31,12 +31,12 @@ def report(data: bytes) -> str:
     lines = (fields for fields in reader if any(fields))
     header = [name.strip().casefold() for name in next(lines)]
     rows = (dict(zip(header, fields)) for fields in lines)
-    months = {}
+    months: dict[tuple[int, int], dict[str, tuple[str, Decimal]]] = {}
     for row in rows:
         date = datetime.strptime(row["datum"], "%d.%m.%Y")
         sums = months.setdefault((date.year, date.month), {})
         name = row["kategorie"].strip()
-        first_spelling, total = sums.get(name.casefold(), (name, 0))
+        first_spelling, total = sums.get(name.casefold(), (name, Decimal(0)))
         sums[name.casefold()] = first_spelling, total + _amount(row["betrag"])
     return _layout(months)
 
@@ -44,15 +44,23 @@ def report(data: bytes) -> str:
 def _layout(months: dict) -> str:
     blocks = []
     for (year, month), sums in sorted(months.items()):
-        rows = [(name, _format(total)) for name, total in sorted(sums.values(), key=_largest_first)]
-        rows.append(("Summe", _format(sum(total for _, total in sums.values()))))
+        rows = [
+            (name, _format(total))
+            for name, total in sorted(sums.values(), key=_largest_first)
+        ]
+        rows.append(
+            ("Summe", _format(sum((total for _, total in sums.values()), Decimal(0))))
+        )
         blocks.append((f"{month:02}.{year}", rows))
     all_rows = [row for _, rows in blocks for row in rows]
     name_width = max((len(name) for name, _ in all_rows), default=0)
     amount_width = max((len(amount) for _, amount in all_rows), default=0)
     return "\n".join(
-        heading + "\n" + "".join(
-            f"  {name:<{name_width}}  {amount:>{amount_width}}\n" for name, amount in rows
+        heading
+        + "\n"
+        + "".join(
+            f"  {name:<{name_width}}  {amount:>{amount_width}}\n"
+            for name, amount in rows
         )
         for heading, rows in blocks
     )

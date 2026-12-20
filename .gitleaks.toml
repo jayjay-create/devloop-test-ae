@@ -1,0 +1,6 @@
+[extend]
+useDefault = true
+
+# The installed check tools are not part of the project.
+[[allowlists]]
+paths = ['''(^|/)\.venv/''', '''(^|/)\.mypy_cache/''', '''(^|/)\.ruff_cache/''']
