@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ausgaben import report
+from ausgaben import InputError, report
 
 HEADER = "Datum;Betrag;Kategorie"
 
@@ -19,6 +19,11 @@ def words(output):
 
 
 class ReportTest(unittest.TestCase):
+    def assert_rejected(self, data, message):
+        with self.assertRaises(InputError) as raised:
+            report(data)
+        self.assertEqual(str(raised.exception), message)
+
     def test_one_entry_gives_a_month_block(self):
         output = report(csv_bytes("31.12.2026;12,50;Essen"))
 
@@ -203,6 +208,163 @@ class ReportTest(unittest.TestCase):
             ),
         )
 
+    def test_a_non_numeric_amount_names_the_line(self):
+        data = csv_bytes("01.01.2026;1,00;Essen", "02.01.2026;zwölf;Essen")
+
+        self.assert_rejected(data, "Zeile 3: Betrag ungültig")
+
+    def test_an_invalid_date_names_the_line(self):
+        for date in ("31.02.2026", "2026-12-31", ""):
+            with self.subTest(date=date):
+                self.assert_rejected(
+                    csv_bytes("01.01.2026;1,00;Essen", f"{date};1,00;Essen"),
+                    "Zeile 3: Datum ungültig",
+                )
+
+    def test_blanks_around_a_date_are_ignored(self):
+        self.assertEqual(
+            report(csv_bytes(" 31.12.2026 ;1,00;Essen")),
+            report(csv_bytes("31.12.2026;1,00;Essen")),
+        )
+
+    def test_an_empty_category_names_the_line(self):
+        for line in ("01.01.2026;1,00;", "01.01.2026;1,00;  ", "01.01.2026;1,00"):
+            with self.subTest(line=line):
+                self.assert_rejected(
+                    csv_bytes("01.01.2026;1,00;Essen", line), "Zeile 3: Kategorie fehlt"
+                )
+
+    def test_a_line_that_lacks_its_last_fields_names_the_line(self):
+        self.assert_rejected(csv_bytes("01.01.2026"), "Zeile 2: Betrag ungültig")
+
+    def assert_amount_rejected(self, *amounts):
+        for amount in amounts:
+            with self.subTest(amount=amount):
+                self.assert_rejected(
+                    csv_bytes(f"01.01.2026;{amount};Essen"), "Zeile 2: Betrag ungültig"
+                )
+
+    def test_an_amount_with_a_decimal_point_is_rejected(self):
+        self.assert_amount_rejected("12.50", "-12.50")
+
+    def test_an_amount_outside_the_german_notation_is_rejected(self):
+        self.assert_amount_rejected("1234.567", "1.23,45", ".5", "1_000", "1e3", "NaN")
+
+    def test_an_amount_with_more_than_two_decimals_is_rejected(self):
+        self.assert_amount_rejected("12,500", "-0,001", "1.234,567")
+
+    def test_an_amount_with_a_currency_sign_is_rejected(self):
+        self.assert_amount_rejected(
+            "12,50 €", "12,50€", "€12,50", "$12,50", "12,50 EUR"
+        )
+
+    def test_german_amounts_of_every_shape_are_read(self):
+        output = report(
+            csv_bytes(
+                "01.01.2026; 1234,5 ;A",
+                "01.01.2026; -1.000.000 ;B",
+                "01.01.2026;7;C",
+            )
+        )
+
+        self.assertEqual(
+            [line[:2] for line in words(output)[1:-1]],
+            [["A", "1.234,50"], ["C", "7,00"], ["B", "-1.000.000,00"]],
+        )
+
+    def test_a_missing_column_is_named_in_line_1(self):
+        for header, column in (
+            ("Tag;Betrag;Kategorie", "Datum"),
+            ("Datum;Summe;Kategorie", "Betrag"),
+            ("Datum;Betrag", "Kategorie"),
+        ):
+            with self.subTest(column=column):
+                self.assert_rejected(
+                    csv_bytes(header=header), f"Zeile 1: Spalte {column} fehlt"
+                )
+
+    def test_a_duplicate_column_is_named_in_line_1(self):
+        for header, column in (
+            ("Datum;Betrag;Kategorie; datum ", "Datum"),
+            ("Datum;Betrag;BETRAG;Kategorie", "Betrag"),
+            ("kategorie;Datum;Betrag;Kategorie", "Kategorie"),
+        ):
+            with self.subTest(column=column):
+                self.assert_rejected(
+                    csv_bytes(header=header), f"Zeile 1: Spalte {column} doppelt"
+                )
+
+    def test_a_further_column_may_occur_twice(self):
+        output = report(
+            csv_bytes(
+                "01.01.2026;1,00;Essen;a;b",
+                header="Datum;Betrag;Kategorie;Notiz;Notiz",
+            )
+        )
+
+        self.assertEqual(words(output)[1:], [["Essen", "1,00"], ["Summe", "1,00"]])
+
+    def test_a_file_without_a_header_line_misses_all_columns_in_line_1(self):
+        for data in (b"", b"\xef\xbb\xbf", b"\r\n\r\n", b";;\r\n;;\r\n"):
+            with self.subTest(data=data):
+                self.assert_rejected(
+                    data, "Zeile 1: Spalten Datum, Betrag, Kategorie fehlen"
+                )
+
+    def test_line_numbers_count_empty_lines_before_the_header(self):
+        self.assert_rejected(
+            csv_bytes(HEADER, "", "01.01.2026;zwölf;Essen", header=";;\r\n"),
+            "Zeile 5: Betrag ungültig",
+        )
+
+    def test_a_missing_column_names_the_physical_line_of_the_header(self):
+        self.assert_rejected(
+            csv_bytes("Datum;Betrag", header=";;\r\n"),
+            "Zeile 3: Spalte Kategorie fehlt",
+        )
+
+    def test_a_record_over_several_lines_names_its_first_line(self):
+        data = csv_bytes(
+            '01.01.2026;zwölf;Essen;"eins\r\nzwei"',
+            header="Datum;Betrag;Kategorie;Notiz",
+        )
+
+        self.assert_rejected(data, "Zeile 2: Betrag ungültig")
+
+    def test_line_numbers_go_on_after_a_record_over_several_lines(self):
+        data = csv_bytes(
+            '01.01.2026;1,00;Essen;"eins\r\nzwei"',
+            "02.01.2026;zwölf;Essen;",
+            header="Datum;Betrag;Kategorie;Notiz",
+        )
+
+        self.assert_rejected(data, "Zeile 4: Betrag ungültig")
+
+    def test_a_cp1252_line_after_a_utf8_bom_does_not_hide_the_header(self):
+        data = b"\xef\xbb\xbf" + csv_bytes("01.01.2026;1,00;Büro", encoding="cp1252")
+
+        self.assertEqual(words(report(data))[1], ["Büro", "1,00"])
+
+    def test_bytes_that_neither_encoding_decodes_are_rejected(self):
+        data = csv_bytes("01.01.2026;1,00;Essen") + b"\x81\r\n"
+
+        self.assert_rejected(data, "Die Datei ist weder UTF-8 noch Windows-kodiert")
+
+    def test_a_line_the_csv_reader_gives_up_on_is_named(self):
+        data = csv_bytes("01.01.2026;1,00;Essen", '02.01.2026;1,00;"' + "x" * 200_000)
+
+        self.assert_rejected(data, "Zeile 3: nicht lesbar")
+
+
+def run_program(*arguments):
+    return subprocess.run(
+        [sys.executable, Path(__file__).with_name("ausgaben.py"), *arguments],
+        capture_output=True,
+        check=False,
+        encoding="utf-8",
+        timeout=60,
+    )
+
 
 class CommandLineTest(unittest.TestCase):
     def test_a_valid_file_prints_the_report_and_exits_0(self):
@@ -210,17 +372,51 @@ class CommandLineTest(unittest.TestCase):
             path = Path(directory, "ausgaben.csv")
             path.write_bytes(csv_bytes("31.12.2026;12,50;Essen"))
 
-            run = subprocess.run(
-                [sys.executable, Path(__file__).with_name("ausgaben.py"), path],
-                capture_output=True,
-                check=False,
-                encoding="utf-8",
-                timeout=60,
-            )
+            run = run_program(path)
 
         self.assertEqual(run.stdout, "12.2026\n  Essen  12,50\n  Summe  12,50\n")
         self.assertEqual(run.stderr, "")
         self.assertEqual(run.returncode, 0)
+
+    def test_a_broken_file_prints_one_message_only_and_exits_1(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "ausgaben.csv")
+            path.write_bytes(
+                csv_bytes("01.01.2026;1,00;Essen", "02.01.2026;zwölf;Essen")
+            )
+
+            run = run_program(path)
+
+        self.assertEqual(run.stderr, "Zeile 3: Betrag ungültig\n")
+        self.assertEqual(run.stdout, "")
+        self.assertEqual(run.returncode, 1)
+
+    def test_a_file_that_does_not_exist_is_named_and_exits_1(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "fehlt.csv")
+
+            run = run_program(path)
+
+        self.assertEqual(run.stderr, f"Datei kann nicht gelesen werden: {path}\n")
+        self.assertEqual(run.stdout, "")
+        self.assertEqual(run.returncode, 1)
+
+    def test_a_path_that_cannot_be_read_is_named_and_exits_1(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run = run_program(Path(directory))
+
+        self.assertEqual(run.stderr, f"Datei kann nicht gelesen werden: {directory}\n")
+        self.assertEqual(run.stdout, "")
+        self.assertEqual(run.returncode, 1)
+
+    def test_a_call_without_exactly_one_path_prints_the_usage_and_exits_2(self):
+        for arguments in ((), ("a.csv", "b.csv")):
+            with self.subTest(arguments=arguments):
+                run = run_program(*arguments)
+
+                self.assertEqual(run.stderr, "Aufruf: python3 ausgaben.py DATEI\n")
+                self.assertEqual(run.stdout, "")
+                self.assertEqual(run.returncode, 2)
 
 
 if __name__ == "__main__":

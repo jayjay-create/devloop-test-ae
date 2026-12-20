@@ -28,7 +28,7 @@ types:
 	.venv/bin/mypy .
 
 test-unit:
-	python3 -B -m unittest test_ausgaben.ReportTest
+	python3 -B -m unittest
 
 test-file:
 	@test -n "$(FILE)" || { echo "FILE=<path> is missing." >&2; false; }

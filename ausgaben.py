@@ -1,11 +1,28 @@
+import codecs
 import csv
 import io
+import re
 import sys
+from collections.abc import Iterator
 from datetime import datetime
 from decimal import Decimal
+from itertools import zip_longest
+
+
+class InputError(Exception):
+    """Input the program cannot read; the message is German and meant for the user."""
+
+
+_COLUMNS = ("Datum", "Betrag", "Kategorie")
+
+# German notation: dots only between groups of three digits, at most two decimals.
+_AMOUNT = re.compile(r"-?([0-9]{1,3}(\.[0-9]{3})+|[0-9]+)(,[0-9]{1,2})?")
 
 
 def _amount(text: str) -> Decimal:
+    text = text.strip()
+    if not _AMOUNT.fullmatch(text):
+        raise ValueError(text)
     return Decimal(text.replace(".", "").replace(",", "."))
 
 
@@ -22,22 +39,62 @@ def _decode(data: bytes) -> str:
     try:
         return data.decode("utf-8-sig")
     except UnicodeDecodeError:
-        return data.decode("cp1252")
+        pass
+    try:
+        # A byte order mark would otherwise end up in the first column name.
+        return data.removeprefix(codecs.BOM_UTF8).decode("cp1252")
+    except UnicodeDecodeError:
+        raise InputError("Die Datei ist weder UTF-8 noch Windows-kodiert") from None
+
+
+def _records(text: str) -> Iterator[tuple[int, list[str]]]:
+    """The records with the physical line each one starts in."""
+    reader = csv.reader(io.StringIO(text, newline=""), delimiter=";")
+    start = 1
+    try:
+        for fields in reader:
+            yield start, fields
+            start = reader.line_num + 1
+    except csv.Error:
+        raise InputError(f"Zeile {start}: nicht lesbar") from None
+
+
+def _check_columns(header: list[str], line: int) -> None:
+    missing = [name for name in _COLUMNS if name.casefold() not in header]
+    if missing:
+        word, verb = ("Spalte", "fehlt") if len(missing) == 1 else ("Spalten", "fehlen")
+        raise InputError(f"Zeile {line}: {word} {', '.join(missing)} {verb}")
+    for name in _COLUMNS:
+        if header.count(name.casefold()) > 1:
+            raise InputError(f"Zeile {line}: Spalte {name} doppelt")
 
 
 def report(data: bytes) -> str:
     text = _decode(data)
-    reader = csv.reader(io.StringIO(text, newline=""), delimiter=";")
-    lines = (fields for fields in reader if any(fields))
-    header = [name.strip().casefold() for name in next(lines)]
-    rows = (dict(zip(header, fields)) for fields in lines)
+    lines = ((number, fields) for number, fields in _records(text) if any(fields))
+    line, names = next(lines, (1, []))
+    header = [name.strip().casefold() for name in names]
+    _check_columns(header, line)
+    rows = (
+        (number, dict(zip_longest(header, fields, fillvalue="")))
+        for number, fields in lines
+    )
     months: dict[tuple[int, int], dict[str, tuple[str, Decimal]]] = {}
-    for row in rows:
-        date = datetime.strptime(row["datum"], "%d.%m.%Y")
-        sums = months.setdefault((date.year, date.month), {})
+    for number, row in rows:
+        try:
+            date = datetime.strptime(row["datum"].strip(), "%d.%m.%Y")
+        except ValueError:
+            raise InputError(f"Zeile {number}: Datum ungültig") from None
+        try:
+            amount = _amount(row["betrag"])
+        except ValueError:
+            raise InputError(f"Zeile {number}: Betrag ungültig") from None
         name = row["kategorie"].strip()
+        if not name:
+            raise InputError(f"Zeile {number}: Kategorie fehlt")
+        sums = months.setdefault((date.year, date.month), {})
         first_spelling, total = sums.get(name.casefold(), (name, Decimal(0)))
-        sums[name.casefold()] = first_spelling, total + _amount(row["betrag"])
+        sums[name.casefold()] = first_spelling, total + amount
     return _layout(months)
 
 
@@ -67,9 +124,19 @@ def _layout(months: dict) -> str:
 
 
 def main() -> None:
-    with open(sys.argv[1], "rb") as file:
-        data = file.read()
-    sys.stdout.write(report(data))
+    if len(sys.argv) != 2:
+        print("Aufruf: python3 ausgaben.py DATEI", file=sys.stderr)
+        sys.exit(2)
+    path = sys.argv[1]
+    try:
+        with open(path, "rb") as file:
+            data = file.read()
+        output = report(data)
+    except OSError:
+        sys.exit(f"Datei kann nicht gelesen werden: {path}")
+    except InputError as error:
+        sys.exit(str(error))
+    sys.stdout.write(output)
 
 
 if __name__ == "__main__":
