@@ -355,6 +355,21 @@ class ReportTest(unittest.TestCase):
 
         self.assert_rejected(data, "Zeile 3: nicht lesbar")
 
+    def test_a_stray_quote_names_its_line_instead_of_swallowing_the_rest(self):
+        for name, rest in (
+            ("never closed", "03.01.2026;3,00;Essen;"),
+            ("closed by a later stray quote", '03.01.2026;3,00;Essen;"Cola'),
+        ):
+            with self.subTest(name):
+                data = csv_bytes(
+                    "01.01.2026;1,00;Essen;",
+                    '02.01.2026;2,00;Essen;"Pizza',
+                    rest,
+                    header="Datum;Betrag;Kategorie;Notiz",
+                )
+
+                self.assert_rejected(data, "Zeile 3: nicht lesbar")
+
 
 def run_program(*arguments):
     return subprocess.run(

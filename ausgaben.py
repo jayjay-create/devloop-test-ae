@@ -49,7 +49,8 @@ def _decode(data: bytes) -> str:
 
 def _records(text: str) -> Iterator[tuple[int, list[str]]]:
     """The records with the physical line each one starts in."""
-    reader = csv.reader(io.StringIO(text, newline=""), delimiter=";")
+    # Strict, or a stray quote swallows the lines after it into one field.
+    reader = csv.reader(io.StringIO(text, newline=""), delimiter=";", strict=True)
     start = 1
     try:
         for fields in reader:
