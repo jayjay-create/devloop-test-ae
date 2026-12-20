@@ -71,7 +71,7 @@ class ReportTest(unittest.TestCase):
         output = report(csv_bytes(
             "01.01.2026;1,00;Essen",
             "02.01.2026;2,00;essen ",
-            "03.01.2026;4,00;  Essen",
+            "03.01.2026;4,00;  ESSEN",
         ))
 
         self.assertEqual(words(output)[1:], [["Essen", "7,00"], ["Summe", "7,00"]])
@@ -143,6 +143,9 @@ class ReportTest(unittest.TestCase):
 
     def test_a_file_without_entries_gives_no_output(self):
         self.assertEqual(report(csv_bytes()), "")
+
+    def test_a_file_of_empty_lines_gives_no_output(self):
+        self.assertEqual(report(b"\r\n;;\r\n"), "")
 
     def test_names_and_amounts_line_up_across_months(self):
         output = report(csv_bytes(

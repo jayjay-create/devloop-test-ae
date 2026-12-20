@@ -29,7 +29,7 @@ def report(data: bytes) -> str:
     text = _decode(data)
     reader = csv.reader(io.StringIO(text, newline=""), delimiter=";")
     lines = (fields for fields in reader if any(fields))
-    header = [name.strip().casefold() for name in next(lines)]
+    header = [name.strip().casefold() for name in next(lines, [])]
     rows = (dict(zip(header, fields)) for fields in lines)
     months = {}
     for row in rows:
