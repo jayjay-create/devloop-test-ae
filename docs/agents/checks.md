@@ -8,15 +8,15 @@ all: check
 
 | Class | Per-file | Whole | Files | Duration | Blocking | Status |
 |---|---|---|---|---|---|---|
-| format | - | - | - | - | - | empty |
-| lint | - | - | - | - | - | empty |
-| types | - | - | - | - | - | empty |
-| unit | - | - | - | - | - | empty |
-| integration | - | - | - | - | - | empty |
-| end-to-end | - | - | - | - | - | empty |
-| secrets | - | - | - | - | - | empty |
-| dependencies | - | - | - | - | - | empty |
-| code-security | - | - | - | - | - | empty |
+| format | fmt-file | fmt | *.py | <1s | yes | filled |
+| lint | lint-file | lint | *.py | <1s | yes | filled |
+| types | - | types | *.py | 2s | yes | filled |
+| unit | test-file | test-unit | test_*.py | <1s | yes | filled |
+| integration | - | - | - | - | - | skipped (state): one program with no parts that talk to each other and nothing external |
+| end-to-end | - | test-e2e | - | <1s | yes | filled |
+| secrets | - | scan-secrets | - | <1s | yes | filled |
+| dependencies | - | - | - | - | - | skipped (state): the program uses no third-party packages |
+| code-security | - | - | - | - | - | skipped (state): one small file with no network access and no shell calls |
 
 ## Running a single test
 
@@ -24,7 +24,9 @@ make test-one NAME=<test name>
 
 ## What these checks do not cover
 
-- No class is decided yet.
+- Nothing checks that the program uses only the standard library.
+- Known gaps in `ruff` and `mypy` are not listed here; both run with their default rules.
+- The check tools themselves (`requirements-dev.txt`) are not scanned for vulnerabilities.
 
 ## Services that must be running
 
