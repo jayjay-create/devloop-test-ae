@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ausgaben import report
+from ausgaben import InputError, report
 
 HEADER = "Datum;Betrag;Kategorie"
 
@@ -19,6 +19,11 @@ def words(output):
 
 
 class ReportTest(unittest.TestCase):
+    def assert_rejected(self, data, message):
+        with self.assertRaises(InputError) as raised:
+            report(data)
+        self.assertEqual(str(raised.exception), message)
+
     def test_one_entry_gives_a_month_block(self):
         output = report(csv_bytes("31.12.2026;12,50;Essen"))
 
@@ -202,6 +207,12 @@ class ReportTest(unittest.TestCase):
                 "  Summe               7,00\n"
             ),
         )
+
+    def test_a_non_numeric_amount_names_the_line(self):
+        data = csv_bytes("01.01.2026;1,00;Essen", "02.01.2026;zwölf;Essen")
+
+        self.assert_rejected(data, "Zeile 3: Betrag ungültig")
+
 
 
 class CommandLineTest(unittest.TestCase):

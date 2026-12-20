@@ -2,7 +2,11 @@ import csv
 import io
 import sys
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
+
+
+class InputError(Exception):
+    """Input the program cannot read; the message is German and meant for the user."""
 
 
 def _amount(text: str) -> Decimal:
@@ -28,16 +32,20 @@ def _decode(data: bytes) -> str:
 def report(data: bytes) -> str:
     text = _decode(data)
     reader = csv.reader(io.StringIO(text, newline=""), delimiter=";")
-    lines = (fields for fields in reader if any(fields))
-    header = [name.strip().casefold() for name in next(lines)]
-    rows = (dict(zip(header, fields)) for fields in lines)
+    lines = ((reader.line_num, fields) for fields in reader if any(fields))
+    header = [name.strip().casefold() for name in next(lines)[1]]
+    rows = ((number, dict(zip(header, fields))) for number, fields in lines)
     months: dict[tuple[int, int], dict[str, tuple[str, Decimal]]] = {}
-    for row in rows:
+    for number, row in rows:
         date = datetime.strptime(row["datum"], "%d.%m.%Y")
         sums = months.setdefault((date.year, date.month), {})
         name = row["kategorie"].strip()
         first_spelling, total = sums.get(name.casefold(), (name, Decimal(0)))
-        sums[name.casefold()] = first_spelling, total + _amount(row["betrag"])
+        try:
+            amount = _amount(row["betrag"])
+        except InvalidOperation:
+            raise InputError(f"Zeile {number}: Betrag ungültig") from None
+        sums[name.casefold()] = first_spelling, total + amount
     return _layout(months)
 
 
