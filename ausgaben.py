@@ -1,0 +1,68 @@
+import csv
+import io
+import sys
+from datetime import datetime
+from decimal import Decimal
+
+
+def _amount(text: str) -> Decimal:
+    return Decimal(text.replace(".", "").replace(",", "."))
+
+
+def _format(amount: Decimal) -> str:
+    return f"{amount:,.2f}".translate(str.maketrans(",.", ".,"))
+
+
+def _largest_first(item: tuple) -> tuple:
+    name, amount = item
+    return -amount, name.casefold()
+
+
+def _decode(data: bytes) -> str:
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("cp1252")
+
+
+def report(data: bytes) -> str:
+    text = _decode(data)
+    reader = csv.reader(io.StringIO(text, newline=""), delimiter=";")
+    lines = (fields for fields in reader if any(fields))
+    header = [name.strip().casefold() for name in next(lines)]
+    rows = (dict(zip(header, fields)) for fields in lines)
+    months = {}
+    for row in rows:
+        date = datetime.strptime(row["datum"], "%d.%m.%Y")
+        sums = months.setdefault((date.year, date.month), {})
+        name = row["kategorie"].strip()
+        first_spelling, total = sums.get(name.casefold(), (name, 0))
+        sums[name.casefold()] = first_spelling, total + _amount(row["betrag"])
+    return _layout(months)
+
+
+def _layout(months: dict) -> str:
+    blocks = []
+    for (year, month), sums in sorted(months.items()):
+        rows = [(name, _format(total)) for name, total in sorted(sums.values(), key=_largest_first)]
+        rows.append(("Summe", _format(sum(total for _, total in sums.values()))))
+        blocks.append((f"{month:02}.{year}", rows))
+    all_rows = [row for _, rows in blocks for row in rows]
+    name_width = max((len(name) for name, _ in all_rows), default=0)
+    amount_width = max((len(amount) for _, amount in all_rows), default=0)
+    return "\n".join(
+        heading + "\n" + "".join(
+            f"  {name:<{name_width}}  {amount:>{amount_width}}\n" for name, amount in rows
+        )
+        for heading, rows in blocks
+    )
+
+
+def main() -> None:
+    with open(sys.argv[1], "rb") as file:
+        data = file.read()
+    sys.stdout.write(report(data))
+
+
+if __name__ == "__main__":
+    main()
