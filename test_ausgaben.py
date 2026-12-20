@@ -213,6 +213,7 @@ class CommandLineTest(unittest.TestCase):
             run = subprocess.run(
                 [sys.executable, Path(__file__).with_name("ausgaben.py"), path],
                 capture_output=True,
+                check=False,
                 encoding="utf-8",
                 timeout=60,
             )
