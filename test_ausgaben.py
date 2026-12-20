@@ -331,6 +331,15 @@ class ReportTest(unittest.TestCase):
         self.assert_rejected(data, "Zeile 3: nicht lesbar")
 
 
+def run_program(*arguments):
+    return subprocess.run(
+        [sys.executable, Path(__file__).with_name("ausgaben.py"), *arguments],
+        capture_output=True,
+        check=False,
+        encoding="utf-8",
+        timeout=60,
+    )
+
 
 class CommandLineTest(unittest.TestCase):
     def test_a_valid_file_prints_the_report_and_exits_0(self):
@@ -338,18 +347,43 @@ class CommandLineTest(unittest.TestCase):
             path = Path(directory, "ausgaben.csv")
             path.write_bytes(csv_bytes("31.12.2026;12,50;Essen"))
 
-            run = subprocess.run(
-                [sys.executable, Path(__file__).with_name("ausgaben.py"), path],
-                capture_output=True,
-                check=False,
-                encoding="utf-8",
-                timeout=60,
-            )
+            run = run_program(path)
 
         self.assertEqual(run.stdout, "12.2026\n  Essen  12,50\n  Summe  12,50\n")
         self.assertEqual(run.stderr, "")
         self.assertEqual(run.returncode, 0)
 
+    def test_a_broken_file_prints_one_message_only_and_exits_1(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "ausgaben.csv")
+            path.write_bytes(
+                csv_bytes("01.01.2026;1,00;Essen", "02.01.2026;zwölf;Essen")
+            )
+
+            run = run_program(path)
+
+        self.assertEqual(run.stderr, "Zeile 3: Betrag ungültig\n")
+        self.assertEqual(run.stdout, "")
+        self.assertEqual(run.returncode, 1)
+
+    def test_a_file_that_does_not_exist_is_named_and_exits_1(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "fehlt.csv")
+
+            run = run_program(path)
+
+        self.assertEqual(run.stderr, f"Datei kann nicht gelesen werden: {path}\n")
+        self.assertEqual(run.stdout, "")
+        self.assertEqual(run.returncode, 1)
+
+    def test_a_call_without_exactly_one_path_prints_the_usage_and_exits_2(self):
+        for arguments in ((), ("a.csv", "b.csv")):
+            with self.subTest(arguments=arguments):
+                run = run_program(*arguments)
+
+                self.assertEqual(run.stderr, "Aufruf: python3 ausgaben.py DATEI\n")
+                self.assertEqual(run.stdout, "")
+                self.assertEqual(run.returncode, 2)
 
 if __name__ == "__main__":
     unittest.main()

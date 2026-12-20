@@ -122,9 +122,19 @@ def _layout(months: dict) -> str:
 
 
 def main() -> None:
-    with open(sys.argv[1], "rb") as file:
-        data = file.read()
-    sys.stdout.write(report(data))
+    if len(sys.argv) != 2:
+        print("Aufruf: python3 ausgaben.py DATEI", file=sys.stderr)
+        sys.exit(2)
+    path = sys.argv[1]
+    try:
+        with open(path, "rb") as file:
+            data = file.read()
+        output = report(data)
+    except OSError:
+        sys.exit(f"Datei kann nicht gelesen werden: {path}")
+    except InputError as error:
+        sys.exit(str(error))
+    sys.stdout.write(output)
 
 
 if __name__ == "__main__":
