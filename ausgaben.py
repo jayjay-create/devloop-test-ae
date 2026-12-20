@@ -5,7 +5,7 @@ import re
 import sys
 from collections.abc import Iterator
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, getcontext
 from itertools import zip_longest
 
 
@@ -23,7 +23,11 @@ def _amount(text: str) -> Decimal:
     text = text.strip()
     if not _AMOUNT.fullmatch(text):
         raise ValueError(text)
-    return Decimal(text.replace(".", "").replace(",", "."))
+    amount = Decimal(text.replace(".", "").replace(",", "."))
+    # Decimal arithmetic would round anything longer without saying so.
+    if len(amount.as_tuple().digits) > getcontext().prec:
+        raise ValueError(text)
+    return amount
 
 
 def _format(amount: Decimal) -> str:
