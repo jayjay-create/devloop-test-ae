@@ -299,7 +299,7 @@ class ReportTest(unittest.TestCase):
     def test_a_file_without_a_header_line_misses_all_columns_in_line_1(self):
         for data in (b"", b"\xef\xbb\xbf", b"\r\n\r\n", b";;\r\n;;\r\n"):
             with self.subTest(data=data):
-                self.assert_rejected(data, "Zeile 1: Spalte Datum, Betrag, Kategorie fehlt")
+                self.assert_rejected(data, "Zeile 1: Spalten Datum, Betrag, Kategorie fehlen")
 
     def test_line_numbers_count_empty_lines_before_the_header(self):
         self.assert_rejected(
@@ -319,6 +319,16 @@ class ReportTest(unittest.TestCase):
         )
 
         self.assert_rejected(data, "Zeile 2: Betrag ungültig")
+
+    def test_bytes_that_neither_encoding_decodes_are_rejected(self):
+        data = csv_bytes("01.01.2026;1,00;Essen") + b"\x81\r\n"
+
+        self.assert_rejected(data, "Die Datei ist weder UTF-8 noch Windows-kodiert")
+
+    def test_a_line_the_csv_reader_gives_up_on_is_named(self):
+        data = csv_bytes("01.01.2026;1,00;Essen", '02.01.2026;1,00;"' + "x" * 200_000)
+
+        self.assert_rejected(data, "Zeile 3: nicht lesbar")
 
 
 

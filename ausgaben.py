@@ -38,22 +38,30 @@ def _decode(data: bytes) -> str:
     try:
         return data.decode("utf-8-sig")
     except UnicodeDecodeError:
+        pass
+    try:
         return data.decode("cp1252")
+    except UnicodeDecodeError:
+        raise InputError("Die Datei ist weder UTF-8 noch Windows-kodiert") from None
 
 
 def _records(text: str) -> Iterator[tuple[int, list[str]]]:
     """The records with the physical line each one starts in."""
     reader = csv.reader(io.StringIO(text, newline=""), delimiter=";")
     start = 1
-    for fields in reader:
-        yield start, fields
-        start = reader.line_num + 1
+    try:
+        for fields in reader:
+            yield start, fields
+            start = reader.line_num + 1
+    except csv.Error:
+        raise InputError(f"Zeile {start}: nicht lesbar") from None
 
 
 def _check_columns(header: list[str], line: int) -> None:
     missing = [name for name in _COLUMNS if name.casefold() not in header]
     if missing:
-        raise InputError(f"Zeile {line}: Spalte {', '.join(missing)} fehlt")
+        word, verb = ("Spalte", "fehlt") if len(missing) == 1 else ("Spalten", "fehlen")
+        raise InputError(f"Zeile {line}: {word} {', '.join(missing)} {verb}")
     for name in _COLUMNS:
         if header.count(name.casefold()) > 1:
             raise InputError(f"Zeile {line}: Spalte {name} doppelt")
