@@ -5,7 +5,7 @@ import re
 import sys
 from collections.abc import Iterator
 from datetime import datetime
-from decimal import Decimal, getcontext
+from decimal import MAX_PREC, Decimal, localcontext
 from itertools import zip_longest
 
 
@@ -17,6 +17,7 @@ _COLUMNS = ("Datum", "Betrag", "Kategorie")
 
 # German notation: dots only between groups of three digits, at most two decimals.
 _AMOUNT = re.compile(r"-?([0-9]{1,3}(\.[0-9]{3})+|[0-9]+)(,[0-9]{1,2})?")
+_MAX_DIGITS = 28
 
 
 def _amount(text: str) -> Decimal:
@@ -24,8 +25,7 @@ def _amount(text: str) -> Decimal:
     if not _AMOUNT.fullmatch(text):
         raise ValueError(text)
     amount = Decimal(text.replace(".", "").replace(",", "."))
-    # Decimal arithmetic would round anything longer without saying so.
-    if len(amount.as_tuple().digits) > getcontext().prec:
+    if len(amount.as_tuple().digits) > _MAX_DIGITS:
         raise ValueError(text)
     return amount
 
@@ -82,26 +82,28 @@ def report(data: bytes) -> str:
     _check_columns(header, line)
     # Excel may pad the header with empty names; those are not columns.
     width = max(index for index, name in enumerate(header, 1) if name)
-    months: dict[tuple[int, int], dict[str, tuple[str, Decimal]]] = {}
-    for number, fields in lines:
-        if any(field.strip() for field in fields[width:]):
-            raise InputError(f"Zeile {number}: zu viele Felder")
-        row = dict(zip_longest(header, fields, fillvalue=""))
-        try:
-            date = datetime.strptime(row["datum"].strip(), "%d.%m.%Y")
-        except ValueError:
-            raise InputError(f"Zeile {number}: Datum ungültig") from None
-        try:
-            amount = _amount(row["betrag"])
-        except ValueError:
-            raise InputError(f"Zeile {number}: Betrag ungültig") from None
-        name = row["kategorie"].strip()
-        if not name:
-            raise InputError(f"Zeile {number}: Kategorie fehlt")
-        sums = months.setdefault((date.year, date.month), {})
-        first_spelling, total = sums.get(name.casefold(), (name, Decimal(0)))
-        sums[name.casefold()] = first_spelling, total + amount
-    return _layout(months)
+    # Amounts are bounded, their sums are not: add them without rounding.
+    with localcontext(prec=MAX_PREC):
+        months: dict[tuple[int, int], dict[str, tuple[str, Decimal]]] = {}
+        for number, fields in lines:
+            if any(field.strip() for field in fields[width:]):
+                raise InputError(f"Zeile {number}: zu viele Felder")
+            row = dict(zip_longest(header, fields, fillvalue=""))
+            try:
+                date = datetime.strptime(row["datum"].strip(), "%d.%m.%Y")
+            except ValueError:
+                raise InputError(f"Zeile {number}: Datum ungültig") from None
+            try:
+                amount = _amount(row["betrag"])
+            except ValueError:
+                raise InputError(f"Zeile {number}: Betrag ungültig") from None
+            name = row["kategorie"].strip()
+            if not name:
+                raise InputError(f"Zeile {number}: Kategorie fehlt")
+            sums = months.setdefault((date.year, date.month), {})
+            first_spelling, total = sums.get(name.casefold(), (name, Decimal(0)))
+            sums[name.casefold()] = first_spelling, total + amount
+        return _layout(months)
 
 
 def _layout(months: dict) -> str:

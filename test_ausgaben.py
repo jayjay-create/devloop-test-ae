@@ -404,6 +404,23 @@ class ReportTest(unittest.TestCase):
 
         self.assertEqual(words(output)[1][1], "11" + ".111" * 8 + ",25")
 
+    def test_sums_of_the_longest_amounts_are_not_rounded(self):
+        longest = "9" * 26 + ",00"
+        output = report(
+            csv_bytes(
+                f"01.01.2026;{longest};A",
+                f"01.01.2026;{longest};A",
+                "01.01.2026;0,25;A",
+                "01.01.2026;0,50;B",
+            )
+        )
+
+        total = "199" + ".999" * 7 + ".998"
+        self.assertEqual(
+            [line[1] for line in words(output)[1:]],
+            [total + ",25", "0,50", total + ",75"],
+        )
+
 
 def run_program(*arguments):
     return subprocess.run(
