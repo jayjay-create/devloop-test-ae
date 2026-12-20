@@ -226,6 +226,14 @@ class ReportTest(unittest.TestCase):
             report(csv_bytes("31.12.2026;1,00;Essen")),
         )
 
+    def test_an_empty_category_names_the_line(self):
+        for line in ("01.01.2026;1,00;", "01.01.2026;1,00;  ", "01.01.2026;1,00"):
+            with self.subTest(line=line):
+                self.assert_rejected(csv_bytes(line), "Zeile 2: Kategorie fehlt")
+
+    def test_a_line_that_lacks_its_last_fields_names_the_line(self):
+        self.assert_rejected(csv_bytes("01.01.2026"), "Zeile 2: Betrag ungültig")
+
 
 
 class CommandLineTest(unittest.TestCase):

@@ -3,6 +3,7 @@ import io
 import sys
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
+from itertools import zip_longest
 
 
 class InputError(Exception):
@@ -34,20 +35,25 @@ def report(data: bytes) -> str:
     reader = csv.reader(io.StringIO(text, newline=""), delimiter=";")
     lines = ((reader.line_num, fields) for fields in reader if any(fields))
     header = [name.strip().casefold() for name in next(lines)[1]]
-    rows = ((number, dict(zip(header, fields))) for number, fields in lines)
+    rows = (
+        (number, dict(zip_longest(header, fields, fillvalue="")))
+        for number, fields in lines
+    )
     months: dict[tuple[int, int], dict[str, tuple[str, Decimal]]] = {}
     for number, row in rows:
         try:
             date = datetime.strptime(row["datum"].strip(), "%d.%m.%Y")
         except ValueError:
             raise InputError(f"Zeile {number}: Datum ungültig") from None
-        sums = months.setdefault((date.year, date.month), {})
-        name = row["kategorie"].strip()
-        first_spelling, total = sums.get(name.casefold(), (name, Decimal(0)))
         try:
             amount = _amount(row["betrag"])
         except InvalidOperation:
             raise InputError(f"Zeile {number}: Betrag ungültig") from None
+        name = row["kategorie"].strip()
+        if not name:
+            raise InputError(f"Zeile {number}: Kategorie fehlt")
+        sums = months.setdefault((date.year, date.month), {})
+        first_spelling, total = sums.get(name.casefold(), (name, Decimal(0)))
         sums[name.casefold()] = first_spelling, total + amount
     return _layout(months)
 
