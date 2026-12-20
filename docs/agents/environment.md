@@ -15,3 +15,8 @@ The program needs Python 3 and nothing else. No services have to be started.
 
 language: German
 language-recorded: 2026-12-20
+
+## Unattended mode
+
+unattended-mode: yes
+unattended-answered: 2026-12-20
