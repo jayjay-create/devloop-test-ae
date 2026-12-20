@@ -44,15 +44,21 @@ def report(data: bytes) -> str:
 def _layout(months: dict) -> str:
     blocks = []
     for (year, month), sums in sorted(months.items()):
-        rows = [(name, _format(total)) for name, total in sorted(sums.values(), key=_largest_first)]
+        rows = [
+            (name, _format(total))
+            for name, total in sorted(sums.values(), key=_largest_first)
+        ]
         rows.append(("Summe", _format(sum(total for _, total in sums.values()))))
         blocks.append((f"{month:02}.{year}", rows))
     all_rows = [row for _, rows in blocks for row in rows]
     name_width = max((len(name) for name, _ in all_rows), default=0)
     amount_width = max((len(amount) for _, amount in all_rows), default=0)
     return "\n".join(
-        heading + "\n" + "".join(
-            f"  {name:<{name_width}}  {amount:>{amount_width}}\n" for name, amount in rows
+        heading
+        + "\n"
+        + "".join(
+            f"  {name:<{name_width}}  {amount:>{amount_width}}\n"
+            for name, amount in rows
         )
         for heading, rows in blocks
     )
