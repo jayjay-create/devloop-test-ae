@@ -1,8 +1,9 @@
 import csv
 import io
+import re
 import sys
 from datetime import datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from itertools import zip_longest
 
 
@@ -10,7 +11,14 @@ class InputError(Exception):
     """Input the program cannot read; the message is German and meant for the user."""
 
 
+# German notation: dots only between groups of three digits, at most two decimals.
+_AMOUNT = re.compile(r"-?([0-9]{1,3}(\.[0-9]{3})+|[0-9]+)(,[0-9]{1,2})?")
+
+
 def _amount(text: str) -> Decimal:
+    text = text.strip()
+    if not _AMOUNT.fullmatch(text):
+        raise ValueError(text)
     return Decimal(text.replace(".", "").replace(",", "."))
 
 
@@ -47,7 +55,7 @@ def report(data: bytes) -> str:
             raise InputError(f"Zeile {number}: Datum ungültig") from None
         try:
             amount = _amount(row["betrag"])
-        except InvalidOperation:
+        except ValueError:
             raise InputError(f"Zeile {number}: Betrag ungültig") from None
         name = row["kategorie"].strip()
         if not name:

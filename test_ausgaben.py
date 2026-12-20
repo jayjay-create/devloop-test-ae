@@ -234,6 +234,36 @@ class ReportTest(unittest.TestCase):
     def test_a_line_that_lacks_its_last_fields_names_the_line(self):
         self.assert_rejected(csv_bytes("01.01.2026"), "Zeile 2: Betrag ungültig")
 
+    def assert_amount_rejected(self, *amounts):
+        for amount in amounts:
+            with self.subTest(amount=amount):
+                self.assert_rejected(
+                    csv_bytes(f"01.01.2026;{amount};Essen"), "Zeile 2: Betrag ungültig"
+                )
+
+    def test_an_amount_with_a_decimal_point_is_rejected(self):
+        self.assert_amount_rejected("12.50", "-12.50")
+
+    def test_an_amount_with_more_than_two_decimals_is_rejected(self):
+        self.assert_amount_rejected("12,500", "-0,001", "1.234,567")
+
+    def test_an_amount_with_a_currency_sign_is_rejected(self):
+        self.assert_amount_rejected("12,50 €", "12,50€", "€12,50", "$12,50", "12,50 EUR")
+
+    def test_german_amounts_of_every_shape_are_read(self):
+        output = report(
+            csv_bytes(
+                "01.01.2026; 1234,5 ;A",
+                "01.01.2026; -1.000.000 ;B",
+                "01.01.2026;7;C",
+            )
+        )
+
+        self.assertEqual(
+            [line[:2] for line in words(output)[1:-1]],
+            [["A", "1.234,50"], ["C", "7,00"], ["B", "-1.000.000,00"]],
+        )
+
 
 
 class CommandLineTest(unittest.TestCase):
