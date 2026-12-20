@@ -421,6 +421,20 @@ class ReportTest(unittest.TestCase):
             [total + ",25", "0,50", total + ",75"],
         )
 
+    def test_a_category_holding_a_line_break_names_the_line(self):
+        for category in ("Es\r\nsen", "Es\nsen", "Es\rsen"):
+            with self.subTest(category=category):
+                self.assert_rejected(
+                    csv_bytes("01.01.2026;1,00;Essen", f'01.01.2026;1,00;"{category}"'),
+                    "Zeile 3: Kategorie mit Zeilenumbruch",
+                )
+
+    def test_line_breaks_around_a_category_are_ignored_like_blanks(self):
+        self.assertEqual(
+            report(csv_bytes('01.01.2026;1,00;"\r\nEssen\r\n"')),
+            report(csv_bytes("01.01.2026;1,00;Essen")),
+        )
+
 
 def run_program(*arguments):
     return subprocess.run(

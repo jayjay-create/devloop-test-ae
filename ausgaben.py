@@ -100,6 +100,8 @@ def report(data: bytes) -> str:
             name = row["kategorie"].strip()
             if not name:
                 raise InputError(f"Zeile {number}: Kategorie fehlt")
+            if len(name.splitlines()) > 1:
+                raise InputError(f"Zeile {number}: Kategorie mit Zeilenumbruch")
             sums = months.setdefault((date.year, date.month), {})
             first_spelling, total = sums.get(name.casefold(), (name, Decimal(0)))
             sums[name.casefold()] = first_spelling, total + amount
