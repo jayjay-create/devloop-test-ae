@@ -2,6 +2,7 @@ import csv
 import io
 import re
 import sys
+from collections.abc import Iterator
 from datetime import datetime
 from decimal import Decimal
 from itertools import zip_longest
@@ -10,6 +11,8 @@ from itertools import zip_longest
 class InputError(Exception):
     """Input the program cannot read; the message is German and meant for the user."""
 
+
+_COLUMNS = ("Datum", "Betrag", "Kategorie")
 
 # German notation: dots only between groups of three digits, at most two decimals.
 _AMOUNT = re.compile(r"-?([0-9]{1,3}(\.[0-9]{3})+|[0-9]+)(,[0-9]{1,2})?")
@@ -38,11 +41,30 @@ def _decode(data: bytes) -> str:
         return data.decode("cp1252")
 
 
+def _records(text: str) -> Iterator[tuple[int, list[str]]]:
+    """The records with the physical line each one starts in."""
+    reader = csv.reader(io.StringIO(text, newline=""), delimiter=";")
+    start = 1
+    for fields in reader:
+        yield start, fields
+        start = reader.line_num + 1
+
+
+def _check_columns(header: list[str], line: int) -> None:
+    missing = [name for name in _COLUMNS if name.casefold() not in header]
+    if missing:
+        raise InputError(f"Zeile {line}: Spalte {', '.join(missing)} fehlt")
+    for name in _COLUMNS:
+        if header.count(name.casefold()) > 1:
+            raise InputError(f"Zeile {line}: Spalte {name} doppelt")
+
+
 def report(data: bytes) -> str:
     text = _decode(data)
-    reader = csv.reader(io.StringIO(text, newline=""), delimiter=";")
-    lines = ((reader.line_num, fields) for fields in reader if any(fields))
-    header = [name.strip().casefold() for name in next(lines)[1]]
+    lines = ((number, fields) for number, fields in _records(text) if any(fields))
+    line, names = next(lines, (1, []))
+    header = [name.strip().casefold() for name in names]
+    _check_columns(header, line)
     rows = (
         (number, dict(zip_longest(header, fields, fillvalue="")))
         for number, fields in lines

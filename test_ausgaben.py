@@ -264,6 +264,62 @@ class ReportTest(unittest.TestCase):
             [["A", "1.234,50"], ["C", "7,00"], ["B", "-1.000.000,00"]],
         )
 
+    def test_a_missing_column_is_named_in_line_1(self):
+        for header, column in (
+            ("Tag;Betrag;Kategorie", "Datum"),
+            ("Datum;Summe;Kategorie", "Betrag"),
+            ("Datum;Betrag", "Kategorie"),
+        ):
+            with self.subTest(column=column):
+                self.assert_rejected(
+                    csv_bytes(header=header), f"Zeile 1: Spalte {column} fehlt"
+                )
+
+    def test_a_duplicate_column_is_named_in_line_1(self):
+        for header, column in (
+            ("Datum;Betrag;Kategorie; datum ", "Datum"),
+            ("Datum;Betrag;BETRAG;Kategorie", "Betrag"),
+            ("kategorie;Datum;Betrag;Kategorie", "Kategorie"),
+        ):
+            with self.subTest(column=column):
+                self.assert_rejected(
+                    csv_bytes(header=header), f"Zeile 1: Spalte {column} doppelt"
+                )
+
+    def test_a_further_column_may_occur_twice(self):
+        output = report(
+            csv_bytes(
+                "01.01.2026;1,00;Essen;a;b",
+                header="Datum;Betrag;Kategorie;Notiz;Notiz",
+            )
+        )
+
+        self.assertEqual(words(output)[1:], [["Essen", "1,00"], ["Summe", "1,00"]])
+
+    def test_a_file_without_a_header_line_misses_all_columns_in_line_1(self):
+        for data in (b"", b"\xef\xbb\xbf", b"\r\n\r\n", b";;\r\n;;\r\n"):
+            with self.subTest(data=data):
+                self.assert_rejected(data, "Zeile 1: Spalte Datum, Betrag, Kategorie fehlt")
+
+    def test_line_numbers_count_empty_lines_before_the_header(self):
+        self.assert_rejected(
+            csv_bytes(HEADER, "", "01.01.2026;zwölf;Essen", header=";;\r\n"),
+            "Zeile 5: Betrag ungültig",
+        )
+
+    def test_a_missing_column_names_the_physical_line_of_the_header(self):
+        self.assert_rejected(
+            csv_bytes("Datum;Betrag", header=";;\r\n"), "Zeile 3: Spalte Kategorie fehlt"
+        )
+
+    def test_a_record_over_several_lines_names_its_first_line(self):
+        data = csv_bytes(
+            '01.01.2026;zwölf;Essen;"eins\r\nzwei"',
+            header="Datum;Betrag;Kategorie;Notiz",
+        )
+
+        self.assert_rejected(data, "Zeile 2: Betrag ungültig")
+
 
 
 class CommandLineTest(unittest.TestCase):
