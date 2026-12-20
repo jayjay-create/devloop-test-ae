@@ -248,7 +248,9 @@ class ReportTest(unittest.TestCase):
         self.assert_amount_rejected("12.50", "-12.50")
 
     def test_an_amount_outside_the_german_notation_is_rejected(self):
-        self.assert_amount_rejected("1234.567", "1.23,45", ".5", "1_000", "1e3", "NaN")
+        self.assert_amount_rejected(
+            "1234.567", "1.23,45", ".5", "1_000", "1e3", "NaN", "Infinity"
+        )
 
     def test_an_amount_with_more_than_two_decimals_is_rejected(self):
         self.assert_amount_rejected("12,500", "-0,001", "1.234,567")
@@ -370,8 +372,17 @@ class ReportTest(unittest.TestCase):
 
                 self.assert_rejected(data, "Zeile 3: nicht lesbar")
 
+    def test_a_doubled_quote_in_a_quoted_field_is_read_as_one_quote(self):
+        output = report(csv_bytes('01.01.2026;1,00;"a""b"'))
+
+        self.assertEqual(words(output)[1], ['a"b', "1,00"])
+
     def test_surplus_fields_name_the_line(self):
-        for line in ("01.01.2026;12;50;Essen", "01.01.2026;1,00;Essen;;x"):
+        for line in (
+            "01.01.2026;12;50;Essen",
+            "01.01.2026;12;50;Essen;;",
+            "01.01.2026;1,00;Essen;;x",
+        ):
             with self.subTest(line=line):
                 self.assert_rejected(
                     csv_bytes("01.01.2026;1,00;Essen", line), "Zeile 3: zu viele Felder"
@@ -396,16 +407,16 @@ class ReportTest(unittest.TestCase):
 
         self.assertEqual(words(report(data))[1], ["Essen", "1,00"])
 
-    def test_an_amount_with_more_than_28_significant_digits_is_rejected(self):
+    def test_an_amount_with_more_than_28_digits_is_rejected(self):
         self.assert_amount_rejected("1" * 29, "-" + "1" * 27 + ",25")
 
-    def test_an_amount_with_28_significant_digits_is_read_exactly(self):
+    def test_an_amount_with_28_digits_is_read_exactly(self):
         output = report(csv_bytes("01.01.2026;00" + "1" * 26 + ",25;Essen"))
 
         self.assertEqual(words(output)[1][1], "11" + ".111" * 8 + ",25")
 
     def test_sums_of_the_longest_amounts_are_not_rounded(self):
-        longest = "9" * 26 + ",00"
+        longest = "9" * 28
         output = report(
             csv_bytes(
                 f"01.01.2026;{longest};A",
@@ -415,14 +426,14 @@ class ReportTest(unittest.TestCase):
             )
         )
 
-        total = "199" + ".999" * 7 + ".998"
+        total = "19" + ".999" * 8 + ".998"
         self.assertEqual(
             [line[1] for line in words(output)[1:]],
             [total + ",25", "0,50", total + ",75"],
         )
 
     def test_a_category_holding_a_line_break_names_the_line(self):
-        for category in ("Es\r\nsen", "Es\nsen", "Es\rsen"):
+        for category in ("Es\r\nsen", "Es\nsen", "Es\rsen", "Es\u2028sen"):
             with self.subTest(category=category):
                 self.assert_rejected(
                     csv_bytes("01.01.2026;1,00;Essen", f'01.01.2026;1,00;"{category}"'),

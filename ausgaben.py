@@ -17,6 +17,7 @@ _COLUMNS = ("Datum", "Betrag", "Kategorie")
 
 # German notation: dots only between groups of three digits, at most two decimals.
 _AMOUNT = re.compile(r"-?([0-9]{1,3}(\.[0-9]{3})+|[0-9]+)(,[0-9]{1,2})?")
+# Decimal's default precision: longer amounts would be rounded in arithmetic.
 _MAX_DIGITS = 28
 
 
@@ -53,7 +54,8 @@ def _decode(data: bytes) -> str:
 
 def _records(text: str) -> Iterator[tuple[int, list[str]]]:
     """The records with the physical line each one starts in."""
-    # Strict, or a stray quote swallows the lines after it into one field.
+    # Strict rejects a quote that is never closed or has text behind the closing one.
+    # A later quote at the end of a field still closes a stray one (valid CSV).
     reader = csv.reader(io.StringIO(text, newline=""), delimiter=";", strict=True)
     start = 1
     try:
@@ -109,6 +111,7 @@ def report(data: bytes) -> str:
 
 
 def _layout(months: dict) -> str:
+    """Call inside the unrounded decimal context: it adds and negates amounts."""
     blocks = []
     for (year, month), sums in sorted(months.items()):
         rows = [
