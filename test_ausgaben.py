@@ -247,7 +247,7 @@ class ReportTest(unittest.TestCase):
     def test_an_amount_with_a_decimal_point_is_rejected(self):
         self.assert_amount_rejected("12.50", "-12.50")
 
-    def test_an_amount_with_misplaced_dots_or_no_digits_is_rejected(self):
+    def test_an_amount_outside_the_german_notation_is_rejected(self):
         self.assert_amount_rejected("1234.567", "1.23,45", ".5", "1_000", "1e3", "NaN")
 
     def test_an_amount_with_more_than_two_decimals_is_rejected(self):
