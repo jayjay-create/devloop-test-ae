@@ -74,7 +74,7 @@ class ReportTest(unittest.TestCase):
             "03.01.2026;4,00;  ESSEN",
         ))
 
-        self.assertEqual(words(output)[1:], [["Essen", "7,00"], ["Summe", "7,00"]])
+        self.assertEqual(output, "01.2026\n  Essen  7,00\n  Summe  7,00\n")
 
     def test_columns_are_found_by_name_in_any_order_and_others_ignored(self):
         output = report(csv_bytes(
