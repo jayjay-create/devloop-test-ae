@@ -248,7 +248,9 @@ class ReportTest(unittest.TestCase):
         self.assert_amount_rejected("12.50", "-12.50")
 
     def test_an_amount_outside_the_german_notation_is_rejected(self):
-        self.assert_amount_rejected("1234.567", "1.23,45", ".5", "1_000", "1e3", "NaN")
+        self.assert_amount_rejected(
+            "1234.567", "1.23,45", ".5", "1_000", "1e3", "NaN", "Infinity"
+        )
 
     def test_an_amount_with_more_than_two_decimals_is_rejected(self):
         self.assert_amount_rejected("12,500", "-0,001", "1.234,567")
@@ -354,6 +356,95 @@ class ReportTest(unittest.TestCase):
         data = csv_bytes("01.01.2026;1,00;Essen", '02.01.2026;1,00;"' + "x" * 200_000)
 
         self.assert_rejected(data, "Zeile 3: nicht lesbar")
+
+    def test_a_stray_quote_names_its_line_instead_of_swallowing_the_rest(self):
+        for name, rest in (
+            ("never closed", "03.01.2026;3,00;Essen;"),
+            ("closed by a later stray quote", '03.01.2026;3,00;Essen;"Cola'),
+        ):
+            with self.subTest(name):
+                data = csv_bytes(
+                    "01.01.2026;1,00;Essen;",
+                    '02.01.2026;2,00;Essen;"Pizza',
+                    rest,
+                    header="Datum;Betrag;Kategorie;Notiz",
+                )
+
+                self.assert_rejected(data, "Zeile 3: nicht lesbar")
+
+    def test_a_doubled_quote_in_a_quoted_field_is_read_as_one_quote(self):
+        output = report(csv_bytes('01.01.2026;1,00;"a""b"'))
+
+        self.assertEqual(words(output)[1], ['a"b', "1,00"])
+
+    def test_surplus_fields_name_the_line(self):
+        for line in (
+            "01.01.2026;12;50;Essen",
+            "01.01.2026;12;50;Essen;;",
+            "01.01.2026;1,00;Essen;;x",
+        ):
+            with self.subTest(line=line):
+                self.assert_rejected(
+                    csv_bytes("01.01.2026;1,00;Essen", line), "Zeile 3: zu viele Felder"
+                )
+
+    def test_trailing_empty_fields_change_nothing(self):
+        entry = "01.01.2026;1,00;Essen"
+
+        self.assertEqual(
+            report(csv_bytes(entry + ";; ;")),
+            report(csv_bytes(entry)),
+        )
+
+    def test_empty_names_at_the_end_of_the_header_do_not_allow_surplus_fields(self):
+        self.assert_rejected(
+            csv_bytes("01.01.2026;12;50;Essen", header=HEADER + ";; "),
+            "Zeile 2: zu viele Felder",
+        )
+
+    def test_a_column_without_a_name_before_a_named_one_still_counts(self):
+        data = csv_bytes("01.01.2026;x;1,00;Essen", header="Datum;;Betrag;Kategorie")
+
+        self.assertEqual(words(report(data))[1], ["Essen", "1,00"])
+
+    def test_an_amount_with_more_than_28_significant_digits_is_rejected(self):
+        self.assert_amount_rejected("1" * 29, "-" + "1" * 27 + ",25")
+
+    def test_an_amount_with_28_significant_digits_is_read_exactly(self):
+        output = report(csv_bytes("01.01.2026;00" + "1" * 26 + ",25;Essen"))
+
+        self.assertEqual(words(output)[1][1], "11" + ".111" * 8 + ",25")
+
+    def test_sums_of_the_longest_amounts_are_not_rounded(self):
+        longest = "9" * 28
+        output = report(
+            csv_bytes(
+                f"01.01.2026;{longest};A",
+                f"01.01.2026;{longest};A",
+                "01.01.2026;0,25;A",
+                "01.01.2026;0,50;B",
+            )
+        )
+
+        total = "19" + ".999" * 8 + ".998"
+        self.assertEqual(
+            [line[1] for line in words(output)[1:]],
+            [total + ",25", "0,50", total + ",75"],
+        )
+
+    def test_a_category_holding_a_line_break_names_the_line(self):
+        for category in ("Es\r\nsen", "Es\nsen", "Es\rsen", "Es\u2028sen"):
+            with self.subTest(category=category):
+                self.assert_rejected(
+                    csv_bytes("01.01.2026;1,00;Essen", f'01.01.2026;1,00;"{category}"'),
+                    "Zeile 3: Kategorie mit Zeilenumbruch",
+                )
+
+    def test_line_breaks_around_a_category_are_ignored_like_blanks(self):
+        self.assertEqual(
+            report(csv_bytes('01.01.2026;1,00;"\r\nEssen\r\n"')),
+            report(csv_bytes("01.01.2026;1,00;Essen")),
+        )
 
 
 def run_program(*arguments):

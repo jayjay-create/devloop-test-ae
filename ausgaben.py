@@ -5,7 +5,7 @@ import re
 import sys
 from collections.abc import Iterator
 from datetime import datetime
-from decimal import Decimal
+from decimal import MAX_PREC, Decimal, localcontext
 from itertools import zip_longest
 
 
@@ -17,13 +17,18 @@ _COLUMNS = ("Datum", "Betrag", "Kategorie")
 
 # German notation: dots only between groups of three digits, at most two decimals.
 _AMOUNT = re.compile(r"-?([0-9]{1,3}(\.[0-9]{3})+|[0-9]+)(,[0-9]{1,2})?")
+# Amounts with more significant digits are refused; 28 is Decimal's default precision.
+_MAX_DIGITS = 28
 
 
 def _amount(text: str) -> Decimal:
     text = text.strip()
     if not _AMOUNT.fullmatch(text):
         raise ValueError(text)
-    return Decimal(text.replace(".", "").replace(",", "."))
+    amount = Decimal(text.replace(".", "").replace(",", "."))
+    if len(amount.as_tuple().digits) > _MAX_DIGITS:
+        raise ValueError(text)
+    return amount
 
 
 def _format(amount: Decimal) -> str:
@@ -49,7 +54,9 @@ def _decode(data: bytes) -> str:
 
 def _records(text: str) -> Iterator[tuple[int, list[str]]]:
     """The records with the physical line each one starts in."""
-    reader = csv.reader(io.StringIO(text, newline=""), delimiter=";")
+    # Strict rejects a quote that is never closed or has text behind the closing one.
+    # A later quote at the end of a field still closes a stray one (valid CSV).
+    reader = csv.reader(io.StringIO(text, newline=""), delimiter=";", strict=True)
     start = 1
     try:
         for fields in reader:
@@ -75,30 +82,36 @@ def report(data: bytes) -> str:
     line, names = next(lines, (1, []))
     header = [name.strip().casefold() for name in names]
     _check_columns(header, line)
-    rows = (
-        (number, dict(zip_longest(header, fields, fillvalue="")))
-        for number, fields in lines
-    )
-    months: dict[tuple[int, int], dict[str, tuple[str, Decimal]]] = {}
-    for number, row in rows:
-        try:
-            date = datetime.strptime(row["datum"].strip(), "%d.%m.%Y")
-        except ValueError:
-            raise InputError(f"Zeile {number}: Datum ungültig") from None
-        try:
-            amount = _amount(row["betrag"])
-        except ValueError:
-            raise InputError(f"Zeile {number}: Betrag ungültig") from None
-        name = row["kategorie"].strip()
-        if not name:
-            raise InputError(f"Zeile {number}: Kategorie fehlt")
-        sums = months.setdefault((date.year, date.month), {})
-        first_spelling, total = sums.get(name.casefold(), (name, Decimal(0)))
-        sums[name.casefold()] = first_spelling, total + amount
-    return _layout(months)
+    # Excel may pad the header with empty names; those are not columns.
+    width = max(index for index, name in enumerate(header, 1) if name)
+    # Amounts are bounded, their sums are not: add them without rounding.
+    with localcontext(prec=MAX_PREC):
+        months: dict[tuple[int, int], dict[str, tuple[str, Decimal]]] = {}
+        for number, fields in lines:
+            if any(field.strip() for field in fields[width:]):
+                raise InputError(f"Zeile {number}: zu viele Felder")
+            row = dict(zip_longest(header, fields, fillvalue=""))
+            try:
+                date = datetime.strptime(row["datum"].strip(), "%d.%m.%Y")
+            except ValueError:
+                raise InputError(f"Zeile {number}: Datum ungültig") from None
+            try:
+                amount = _amount(row["betrag"])
+            except ValueError:
+                raise InputError(f"Zeile {number}: Betrag ungültig") from None
+            name = row["kategorie"].strip()
+            if not name:
+                raise InputError(f"Zeile {number}: Kategorie fehlt")
+            if len(name.splitlines()) > 1:
+                raise InputError(f"Zeile {number}: Kategorie mit Zeilenumbruch")
+            sums = months.setdefault((date.year, date.month), {})
+            first_spelling, total = sums.get(name.casefold(), (name, Decimal(0)))
+            sums[name.casefold()] = first_spelling, total + amount
+        return _layout(months)
 
 
 def _layout(months: dict) -> str:
+    """Call inside the unrounded decimal context: it adds and negates amounts."""
     blocks = []
     for (year, month), sums in sorted(months.items()):
         rows = [
