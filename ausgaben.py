@@ -17,7 +17,7 @@ _COLUMNS = ("Datum", "Betrag", "Kategorie")
 
 # German notation: dots only between groups of three digits, at most two decimals.
 _AMOUNT = re.compile(r"-?([0-9]{1,3}(\.[0-9]{3})+|[0-9]+)(,[0-9]{1,2})?")
-# Decimal's default precision: longer amounts would be rounded in arithmetic.
+# Longer amounts are refused; the bound is Decimal's default precision.
 _MAX_DIGITS = 28
 
 

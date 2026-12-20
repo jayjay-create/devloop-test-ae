@@ -407,10 +407,10 @@ class ReportTest(unittest.TestCase):
 
         self.assertEqual(words(report(data))[1], ["Essen", "1,00"])
 
-    def test_an_amount_with_more_than_28_digits_is_rejected(self):
+    def test_an_amount_with_more_than_28_significant_digits_is_rejected(self):
         self.assert_amount_rejected("1" * 29, "-" + "1" * 27 + ",25")
 
-    def test_an_amount_with_28_digits_is_read_exactly(self):
+    def test_an_amount_with_28_significant_digits_is_read_exactly(self):
         output = report(csv_bytes("01.01.2026;00" + "1" * 26 + ",25;Essen"))
 
         self.assertEqual(words(output)[1][1], "11" + ".111" * 8 + ",25")
