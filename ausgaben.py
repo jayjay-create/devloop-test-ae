@@ -28,8 +28,9 @@ def _decode(data: bytes) -> str:
 def report(data: bytes) -> str:
     text = _decode(data)
     reader = csv.reader(io.StringIO(text, newline=""), delimiter=";")
-    header = [name.strip().casefold() for name in next(reader)]
-    rows = (dict(zip(header, fields)) for fields in reader if any(fields))
+    lines = (fields for fields in reader if any(fields))
+    header = [name.strip().casefold() for name in next(lines)]
+    rows = (dict(zip(header, fields)) for fields in lines)
     months = {}
     for row in rows:
         date = datetime.strptime(row["datum"], "%d.%m.%Y")

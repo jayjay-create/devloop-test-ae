@@ -71,9 +71,10 @@ class ReportTest(unittest.TestCase):
         output = report(csv_bytes(
             "01.01.2026;1,00;Essen",
             "02.01.2026;2,00;essen ",
+            "03.01.2026;4,00;  Essen",
         ))
 
-        self.assertEqual(words(output)[1:], [["Essen", "3,00"], ["Summe", "3,00"]])
+        self.assertEqual(words(output)[1:], [["Essen", "7,00"], ["Summe", "7,00"]])
 
     def test_columns_are_found_by_name_in_any_order_and_others_ignored(self):
         output = report(csv_bytes(
@@ -84,12 +85,12 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(words(output), [["12.2026"], ["Essen", "4,50"], ["Summe", "4,50"]])
 
     def test_utf8_with_bom_and_cp1252_give_the_same_output(self):
-        entry = "31.12.2026;4,50;Bücher"
+        entry = "31.12.2026;4,50;Bücher – 5€"
         utf8 = report(csv_bytes(entry, encoding="utf-8-sig"))
         cp1252 = report(csv_bytes(entry, encoding="cp1252"))
 
         self.assertEqual(utf8, cp1252)
-        self.assertEqual(words(utf8)[1], ["Bücher", "4,50"])
+        self.assertEqual(words(utf8)[1], ["Bücher", "–", "5€", "4,50"])
 
     def test_amounts_are_read_and_printed_with_a_thousands_separator(self):
         output = report(csv_bytes("01.01.2026;1.234,56;Miete"))
@@ -103,6 +104,42 @@ class ReportTest(unittest.TestCase):
             report(csv_bytes("", entry, ";;", "")),
             report(csv_bytes(entry)),
         )
+
+    def test_empty_lines_before_the_header_change_nothing(self):
+        entry = "01.01.2026;1,00;Essen"
+
+        self.assertEqual(
+            report(csv_bytes(HEADER, entry, header=";;\r\n")),
+            report(csv_bytes(entry)),
+        )
+
+    def test_a_category_with_only_refunds_comes_last(self):
+        output = report(csv_bytes(
+            "01.01.2026;-20,00;Retoure",
+            "02.01.2026;10,00;Essen",
+            "03.01.2026;5,00;Kino",
+        ))
+
+        self.assertEqual(words(output)[1:], [
+            ["Essen", "10,00"], ["Kino", "5,00"], ["Retoure", "-20,00"], ["Summe", "-5,00"],
+        ])
+
+    def test_a_quoted_field_may_hold_a_semicolon(self):
+        output = report(csv_bytes(
+            '01.01.2026;"Brot; Milch";3,00;Essen',
+            header="Datum;Notiz;Betrag;Kategorie",
+        ))
+
+        self.assertEqual(words(output)[1:], [["Essen", "3,00"], ["Summe", "3,00"]])
+
+    def test_sums_are_exact_so_that_equal_sums_are_ordered_by_name(self):
+        output = report(csv_bytes(
+            "01.01.2026;0,30;Bahn",
+            "02.01.2026;0,10;Obst",
+            "03.01.2026;0,20;Obst",
+        ))
+
+        self.assertEqual([line[0] for line in words(output)[1:-1]], ["Bahn", "Obst"])
 
     def test_a_file_without_entries_gives_no_output(self):
         self.assertEqual(report(csv_bytes()), "")
@@ -124,6 +161,7 @@ class ReportTest(unittest.TestCase):
             "  Kino                7,00\n"
             "  Summe               7,00\n"
         ))
+
 
 class CommandLineTest(unittest.TestCase):
     def test_a_valid_file_prints_the_report_and_exits_0(self):
