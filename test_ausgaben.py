@@ -248,7 +248,9 @@ class ReportTest(unittest.TestCase):
         self.assert_amount_rejected("12,500", "-0,001", "1.234,567")
 
     def test_an_amount_with_a_currency_sign_is_rejected(self):
-        self.assert_amount_rejected("12,50 €", "12,50€", "€12,50", "$12,50", "12,50 EUR")
+        self.assert_amount_rejected(
+            "12,50 €", "12,50€", "€12,50", "$12,50", "12,50 EUR"
+        )
 
     def test_german_amounts_of_every_shape_are_read(self):
         output = report(
@@ -299,7 +301,9 @@ class ReportTest(unittest.TestCase):
     def test_a_file_without_a_header_line_misses_all_columns_in_line_1(self):
         for data in (b"", b"\xef\xbb\xbf", b"\r\n\r\n", b";;\r\n;;\r\n"):
             with self.subTest(data=data):
-                self.assert_rejected(data, "Zeile 1: Spalten Datum, Betrag, Kategorie fehlen")
+                self.assert_rejected(
+                    data, "Zeile 1: Spalten Datum, Betrag, Kategorie fehlen"
+                )
 
     def test_line_numbers_count_empty_lines_before_the_header(self):
         self.assert_rejected(
@@ -309,7 +313,8 @@ class ReportTest(unittest.TestCase):
 
     def test_a_missing_column_names_the_physical_line_of_the_header(self):
         self.assert_rejected(
-            csv_bytes("Datum;Betrag", header=";;\r\n"), "Zeile 3: Spalte Kategorie fehlt"
+            csv_bytes("Datum;Betrag", header=";;\r\n"),
+            "Zeile 3: Spalte Kategorie fehlt",
         )
 
     def test_a_record_over_several_lines_names_its_first_line(self):
@@ -384,6 +389,7 @@ class CommandLineTest(unittest.TestCase):
                 self.assertEqual(run.stderr, "Aufruf: python3 ausgaben.py DATEI\n")
                 self.assertEqual(run.stdout, "")
                 self.assertEqual(run.returncode, 2)
+
 
 if __name__ == "__main__":
     unittest.main()
