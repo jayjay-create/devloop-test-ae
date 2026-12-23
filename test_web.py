@@ -70,14 +70,11 @@ class ServerTest(unittest.TestCase):
         self.assertIn("Dezember 2026", page)
         self.assertEqual(
             re.findall(r'<h3>(.*?)</h3><span class="sum">(.*?)</span>', page),
-            [
-                ("Wohnen", "0 €"),
-                ("Lebensmittel", "0 €"),
-                ("Mobilität", "0 €"),
-                ("Freizeit", "0 €"),
-                ("Sonstiges", "1.235 €"),
-            ],
+            [("Sonstiges", "1.235 €")],
         )
+        quiet = "Ohne Buchungen: Wohnen, Lebensmittel, Mobilität, Freizeit"
+        self.assertIn(f'<p class="quiet">{quiet}</p>', page)
+        self.assertLess(page.index("Sonstiges"), page.index(quiet))
         details = page[page.index("Sonstiges") :]
         for text in ("<details>", "02.12.", "Beispiel Wohnen", "Miete"):
             self.assertIn(text, details)

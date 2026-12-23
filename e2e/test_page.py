@@ -45,7 +45,7 @@ BROKEN = """() => {
       }
     }
   };
-  check("header b, h2, h3, summary, .hero p, li > span:first-child", false);
+  check("header b, h2, h3, summary, .hero p, .quiet, li > span:first-child", false);
   check(".big, .sum, li > span:last-child, nav a, nav span", true);
   return broken;
 }"""

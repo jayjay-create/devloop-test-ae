@@ -55,6 +55,7 @@ align-items:baseline;padding:30px 0;border-bottom:1px solid var(--line)}
 .sum{font-size:min(52px,14vw);line-height:1;white-space:nowrap;margin-left:auto}
 .row details{flex-basis:100%;min-width:0}
 summary{cursor:pointer;color:var(--mute)}
+.quiet{color:var(--mute);margin:24px 0 0}
 ul{list-style:none;margin:12px 0 0;padding:0}
 li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 24px;padding:10px 0}
 /* The amount moves below before a word of the name has to break. */
@@ -127,16 +128,21 @@ def _count(entries: tuple[Entry, ...]) -> str:
 
 
 def _category(category: Category) -> str:
-    bookings = ""
-    if category.entries:
-        bookings = (
-            f"<details><summary>{_count(category.entries)}</summary>"
-            f"{_entries(category.entries, -1)}</details>"
-        )
+    bookings = (
+        f"<details><summary>{_count(category.entries)}</summary>"
+        f"{_entries(category.entries, -1)}</details>"
+    )
     return (
         f'<section class="row"><h3>{escape(category.name)}</h3>'
         f'<span class="sum">{_whole_euros(category.spent)}</span>{bookings}</section>'
     )
+
+
+def _categories(categories: tuple[Category, ...]) -> str:
+    rows = "".join(_category(each) for each in categories if each.entries)
+    empty = ", ".join(escape(each.name) for each in categories if not each.entries)
+    quiet = f'<p class="quiet">Ohne Buchungen: {empty}</p>' if empty else ""
+    return f'<div class="categories">{rows}{quiet}</div>'
 
 
 def _figures(view: View, today: date) -> str:
@@ -152,7 +158,7 @@ def _figures(view: View, today: date) -> str:
     return (
         f'<section class="hero">{_total(view.total_spent)}'
         f"<p>{so_far}ausgegeben im {_name(view.month)}.</p></section>"
-        f'<div class="categories">{"".join(map(_category, view.categories))}</div>'
+        f"{_categories(view.categories)}"
         f"{income}"
     )
 
