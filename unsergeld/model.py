@@ -92,6 +92,14 @@ class Data:
 
 
 @dataclass(frozen=True)
+class SetBudget:
+    """For every month; None takes the budget away."""
+
+    category: str
+    amount: Decimal | None
+
+
+@dataclass(frozen=True)
 class SetOwn:
     ibans: tuple[str, ...]
     names: tuple[str, ...]
@@ -119,7 +127,7 @@ class Categorise:
     category: str
 
 
-Command = Confirm | Exclude | Categorise | SetOwn
+Command = Confirm | Exclude | Categorise | SetBudget | SetOwn
 
 
 @dataclass(frozen=True)
@@ -136,6 +144,8 @@ class Category:
     name: str
     spent: Decimal
     entries: tuple[Entry, ...]  # newest first
+    budget: Decimal | None = None
+    state: str | None = None  # "ok", "warning" or "over"; None without a budget
 
 
 @dataclass(frozen=True)
@@ -157,3 +167,7 @@ class View:
     data_error: str = ""
     to_confirm: tuple[Entry, ...] = ()  # open doubts of all months, newest first
     not_counted: tuple[Entry, ...] = ()  # transfers and excluded, newest first
+    budgets: tuple[tuple[str, Decimal], ...] = ()
+    # What all budgets leave of the spending they cover; None without any budget.
+    remaining: Decimal | None = None
+    days_left: int | None = None  # those after today; None but for the current month
