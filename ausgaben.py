@@ -1,69 +1,22 @@
-import codecs
-import csv
-import io
-import re
 import sys
-from collections.abc import Iterator
 from datetime import datetime
 from decimal import MAX_PREC, Decimal, localcontext
 from itertools import zip_longest
 
-
-class InputError(Exception):
-    """Input the program cannot read; the message is German and meant for the user."""
-
+from unsergeld.german import (
+    InputError,
+    decode,
+    format_amount,
+    parse_amount,
+    records,
+)
 
 _COLUMNS = ("Datum", "Betrag", "Kategorie")
-
-# German notation: dots only between groups of three digits, at most two decimals.
-_AMOUNT = re.compile(r"-?([0-9]{1,3}(\.[0-9]{3})+|[0-9]+)(,[0-9]{1,2})?")
-# Amounts with more significant digits are refused; 28 is Decimal's default precision.
-_MAX_DIGITS = 28
-
-
-def _amount(text: str) -> Decimal:
-    text = text.strip()
-    if not _AMOUNT.fullmatch(text):
-        raise ValueError(text)
-    amount = Decimal(text.replace(".", "").replace(",", "."))
-    if len(amount.as_tuple().digits) > _MAX_DIGITS:
-        raise ValueError(text)
-    return amount
-
-
-def _format(amount: Decimal) -> str:
-    return f"{amount:,.2f}".translate(str.maketrans(",.", ".,"))
 
 
 def _largest_first(item: tuple) -> tuple:
     name, amount = item
     return -amount, name.casefold()
-
-
-def _decode(data: bytes) -> str:
-    try:
-        return data.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        pass
-    try:
-        # A byte order mark would otherwise end up in the first column name.
-        return data.removeprefix(codecs.BOM_UTF8).decode("cp1252")
-    except UnicodeDecodeError:
-        raise InputError("Die Datei ist weder UTF-8 noch Windows-kodiert") from None
-
-
-def _records(text: str) -> Iterator[tuple[int, list[str]]]:
-    """The records with the physical line each one starts in."""
-    # Strict rejects a quote that is never closed or has text behind the closing one.
-    # A later quote at the end of a field still closes a stray one (valid CSV).
-    reader = csv.reader(io.StringIO(text, newline=""), delimiter=";", strict=True)
-    start = 1
-    try:
-        for fields in reader:
-            yield start, fields
-            start = reader.line_num + 1
-    except csv.Error:
-        raise InputError(f"Zeile {start}: nicht lesbar") from None
 
 
 def _check_columns(header: list[str], line: int) -> None:
@@ -77,8 +30,8 @@ def _check_columns(header: list[str], line: int) -> None:
 
 
 def report(data: bytes) -> str:
-    text = _decode(data)
-    lines = ((number, fields) for number, fields in _records(text) if any(fields))
+    text = decode(data)
+    lines = ((number, fields) for number, fields in records(text) if any(fields))
     line, names = next(lines, (1, []))
     header = [name.strip().casefold() for name in names]
     _check_columns(header, line)
@@ -96,7 +49,7 @@ def report(data: bytes) -> str:
             except ValueError:
                 raise InputError(f"Zeile {number}: Datum ungültig") from None
             try:
-                amount = _amount(row["betrag"])
+                amount = parse_amount(row["betrag"])
             except ValueError:
                 raise InputError(f"Zeile {number}: Betrag ungültig") from None
             name = row["kategorie"].strip()
@@ -115,11 +68,14 @@ def _layout(months: dict) -> str:
     blocks = []
     for (year, month), sums in sorted(months.items()):
         rows = [
-            (name, _format(total))
+            (name, format_amount(total))
             for name, total in sorted(sums.values(), key=_largest_first)
         ]
         rows.append(
-            ("Summe", _format(sum((total for _, total in sums.values()), Decimal(0))))
+            (
+                "Summe",
+                format_amount(sum((total for _, total in sums.values()), Decimal(0))),
+            )
         )
         blocks.append((f"{month:02}.{year}", rows))
     all_rows = [row for _, rows in blocks for row in rows]
