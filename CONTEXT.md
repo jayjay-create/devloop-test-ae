@@ -6,4 +6,4 @@
 - Rule: a word that, found in counterparty or purpose, puts a booking into a category.
 - Budget: the amount a category may cost in a month. It holds for every month until it is changed or removed.
 - Warning: the state of a category that has spent at least 80 percent of its budget and less than all of it.
-- Over: the state of a category whose spending has reached or passed its budget.
+- Over: the state of a category that has spent something and reached or passed its budget.

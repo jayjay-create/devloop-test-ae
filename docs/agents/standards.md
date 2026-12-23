@@ -6,3 +6,4 @@
 - A page shows words and amounts unbroken at a width of 320 px, which zooming gives, also with a seven-digit amount.
 - A rewrite of a file the users share keeps its access mode.
 - A form refused for one input comes back with everything typed.
+- Where a page could not read part of its input, it says nothing that holds only for complete input (no all-clear, no "there is nothing").
