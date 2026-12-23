@@ -20,7 +20,9 @@ from unsergeld.model import (
     Confirm,
     Data,
     Decision,
+    Entry,
     Exclude,
+    Keyed,
     Month,
     Own,
     SetOwn,
@@ -55,6 +57,15 @@ def _own(ibans: tuple[str, ...], names: tuple[str, ...]) -> Own:
     )
 
 
+def _evaluate(statements: Sequence[Statement], data: Data) -> list[tuple[Keyed, Entry]]:
+    """Every booking of the statements and what it counts as."""
+    left_out = {said.booking for said in data.decisions if said.counts is False}
+    merged = merge(statements, left_out)
+    keyed = classify_transfers(merged, data.own, _accounts(statements))
+    entries = categorise(keyed, data.rules, data.decisions)
+    return list(zip(keyed, entries, strict=True))
+
+
 class Household:
     def __init__(
         self,
@@ -77,10 +88,7 @@ class Household:
             data = self._store.load()
         except InputError as error:
             return View(month, (), (), Decimal(0), (), unread, data_error=str(error))
-        left_out = {said.booking for said in data.decisions if said.counts is False}
-        merged = merge(statements, left_out)
-        keyed = classify_transfers(merged, data.own, _accounts(statements))
-        entries = categorise(keyed, data.rules, data.decisions)
+        entries = [entry for _, entry in _evaluate(statements, data)]
         view = summarise(entries, month, unread)
         return replace(view, own_ibans=data.own.ibans, own_names=data.own.names)
 
