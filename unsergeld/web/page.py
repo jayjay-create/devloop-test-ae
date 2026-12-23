@@ -128,7 +128,7 @@ def _category(category: Category) -> str:
 
 
 def _figures(view: View, today: date) -> str:
-    if not view.categories or view.month not in view.months:
+    if view.month not in view.months:
         return f"<h2>Im {_name(view.month)} gibt es keine Buchungen.</h2>"
     so_far = "bisher " if view.month == Month.of(today) else ""
     income = ""

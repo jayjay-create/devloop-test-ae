@@ -7,7 +7,6 @@ from unsergeld.model import Statement
 
 
 class Bank(Protocol):
-    name: str
     encoding: str
 
     def read(self, text: str) -> Statement | None:

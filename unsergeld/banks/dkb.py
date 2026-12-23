@@ -19,7 +19,6 @@ def _date(text: str, line: int) -> date:
 
 
 class Dkb:
-    name = "DKB"
     encoding = "utf-8-sig"
 
     def read(self, text: str) -> Statement | None:

@@ -8,7 +8,6 @@ _DATE = "%d.%m.%Y"
 
 
 class Ing:
-    name = "ING"
     encoding = "cp1252"
 
     def read(self, text: str) -> Statement | None:
