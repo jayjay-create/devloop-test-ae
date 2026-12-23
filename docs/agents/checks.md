@@ -1,9 +1,9 @@
 ---
 runner: make
-all: check
+all: devloop-check
 ---
 
-<!-- devloop: 0.229.0 -->
+<!-- devloop: 0.242.0 508737215 -->
 # Checks
 
 | Class | Per-file | Whole | Files | Duration | Blocking | Status |

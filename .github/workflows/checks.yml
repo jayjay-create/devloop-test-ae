@@ -30,4 +30,4 @@ jobs:
           tar -xzf gitleaks_8.30.1_linux_x64.tar.gz -C bin gitleaks
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Run the checks
-        run: make check
+        run: make devloop-check

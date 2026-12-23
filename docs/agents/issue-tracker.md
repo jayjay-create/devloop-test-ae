@@ -1,91 +1,82 @@
-<!-- devloop: 0.229.0 -->
+<!-- devloop: 0.242.0 508737215 -->
 # Issue tracker
 
-Issues live in GitHub Issues of `jayjay-create/devloop-test-ae`.
+Issues, specs and tasks stand in the issues of `jayjay-create/devloop-test-ae` on GitHub, read and
+written with `gh` from version 2.94 on.
 
 ## Labels
 
-| Label | Meaning |
-|---|---|
-| `needs-triage` | New. |
-| `needs-info` | Waiting on an answer. |
-| `being-planned` | A spec is being written into it right now. Nobody acts on it, not an agent and not a human. |
-| `ready-for-agent` | A standalone issue a human has judged buildable as written. Never on a task under a spec, where readiness is the blocker query instead. |
-| `needs-human` | Needs a human decision. |
-| `wont-do` | Declined, with a reason. |
-| `raised-here` | This workflow raised it against work in this project, rather than somebody filing it from outside. |
+- `needs-triage`: new, nobody has looked at it yet
+- `needs-info`: waiting on an answer
+- `being-planned`: a spec is being written into it, nobody acts on it
+- `ready-for-agent`: a person has judged it buildable as written
+- `needs-human`: needs a decision of a person
+- `wont-do`: declined, with the reason in it
+- `raised-here`: raised by devloop against work in this project
+
+`ready-for-agent` stands on an issue under no spec alone: whether a task under a
+spec is ready, the query below says. An issue without `raised-here` came from
+outside, but for one: `needs-human` alone marks a change of the person's that was
+set aside and met a change on GitHub.
 
 ## Ordering work
 
 Tasks are sub-issues of their spec. Dependencies are real, queryable
-relationships — never prose in the body.
+relationships — never prose in the body. The three options below take
+issue numbers, several with commas between them, and `gh` has them from
+2.94.0 on; an older one does not know them.
 
-Get an issue's node ID:
+Create a task under its spec, naming in the same call the tasks it waits
+for; leave `--blocked-by` out where it waits for none:
 
-    gh api graphql -f query='{repository(owner:"jayjay-create",name:"devloop-test-ae"){issue(number:N){id}}}' -q '.data.repository.issue.id'
+    gh issue create --title "TITLE" --body-file FILE --parent SPEC --blocked-by MUST_FINISH_FIRST
 
-Attach a task to its spec:
+Create an issue that other issues wait for, with its labels:
 
-    gh api graphql -f query='mutation{addSubIssue(input:{issueId:"PARENT_ID",subIssueId:"CHILD_ID"}){issue{number}}}'
+    gh issue create --title "TITLE" --body-file FILE --label raised-here,needs-human --blocking WAITING
 
-Record that one task waits for another:
+Record on an issue that exists that it belongs under a spec, waits for
+another, or is waited for:
 
-    gh api graphql -f query='mutation{addBlockedBy(input:{issueId:"WAITING_ID",blockingIssueId:"MUST_FINISH_FIRST_ID"}){issue{number}}}'
+    gh issue edit N --parent SPEC
+    gh issue edit WAITING --add-blocked-by MUST_FINISH_FIRST
+    gh issue edit MUST_FINISH_FIRST --add-blocking WAITING
 
-Ask which task is ready — open, zero open blockers, and no open pull request
-already building it:
+Ask which task is ready — open, zero open blockers, and no open pull
+request already building it:
 
-    gh api graphql -f query='{repository(owner:"jayjay-create",name:"devloop-test-ae"){issue(number:SPEC){subIssues(first:20){nodes{number title state blockedBy(first:10){nodes{number state}} closedByPullRequestsReferences(first:10){nodes{number state}}}}}}}' -q '.data.repository.issue.subIssues.nodes[] | select(.state=="OPEN") | "\(.number) \(.title) | open blockers: \([.blockedBy.nodes[] | select(.state=="OPEN")] | length) | open pull requests: \([.closedByPullRequestsReferences.nodes[] | select(.state=="OPEN")] | length)"'
+    gh api graphql -f query='{repository(owner:"jayjay-create",name:"devloop-test-ae"){issue(number:SPEC){subIssues(first:100){nodes{number title state blockedBy(first:10){nodes{number state}} closedByPullRequestsReferences(first:10){nodes{number state}}}}}}}' -q '.data.repository.issue.subIssues.nodes[] | select(.state=="OPEN") | "\(.number) \(.title) | open blockers: \([.blockedBy.nodes[] | select(.state=="OPEN")] | length) | open pull requests: \([.closedByPullRequestsReferences.nodes[] | select(.state=="OPEN")] | length)"'
 
-Ask what is in flight — every open issue **and** every open pull request, in one
-command. Two commands would be two things to remember, and the second is the one
-that gets forgotten:
+Ask what is in flight — every open issue **and** every open pull request,
+in one command. Two commands would be two things to remember, and the
+second is the one that gets forgotten:
 
     gh api graphql -f query='{repository(owner:"jayjay-create",name:"devloop-test-ae"){issues(states:OPEN,first:50){totalCount nodes{number title author{login} parent{number} subIssues(first:50){totalCount nodes{state}} labels(first:10){nodes{name}}}} pullRequests(states:OPEN,first:50){totalCount nodes{number title isDraft viewerDidAuthor author{login} closingIssuesReferences(first:10){nodes{number state}}}}}}' -q '"open: \(.data.repository.issues.totalCount) issues, \(.data.repository.pullRequests.totalCount) pull requests (50 of each shown)", (.data.repository.issues.nodes[] | "issue \(.number) | parent: \(.parent.number // "-") | tasks open/total: \([.subIssues.nodes[] | select(.state=="OPEN")] | length)/\(.subIssues.totalCount) | labels: \([.labels.nodes[].name] | join(",")) | by: \(.author.login // "-") | \(.title)"), (.data.repository.pullRequests.nodes[] | "pull request \(.number) | draft: \(.isDraft) | mine: \(.viewerDidAuthor) | by: \(.author.login) | closes: \(if (.closingIssuesReferences.nodes|length)==0 then "-" else ([.closingIssuesReferences.nodes[] | "\(.number) \(.state)"] | join("; ")) end) | \(.title)")'
 
 A spec is an open issue with children. An unfinished planning carries
-`being-planned`. A loose issue has neither. **An open pull request is work that
-is built and has not landed** — the ordinary way a session ends, not an
-exception, because a build opens the pull request and then either arms the
-platform or hands the merge over, and nothing moves until the user says it has
-landed.
+`being-planned`. An issue under no spec has neither. **An open pull request is work
+that is built and has not landed**: a build waits for the merge in the same
+answer, so one that stands open is one whose wait ran out, whose checks went
+red, or that GitHub does not merge by itself.
 
-What those two return, beside what each value is read for:
+What a field in those two answers says, and what it does not:
 
-- `issues` returns issues and never pull requests. Its nodes are of type
-  `Issue`, and `PullRequest` is a different type, so no filter and no state makes
-  a pull request appear there. The REST endpoint
-  `repos/jayjay-create/devloop-test-ae/issues` does mix the two, which is where
-  the expectation that one query covers both comes from.
-- `states:OPEN` on `pullRequests` is read for "not landed yet", and that is what
-  it says. **A draft is inside it**: a draft's own `state` reads `OPEN`. Draft is
-  a separate field, not a state.
-- `viewerDidAuthor` says whether the account this runs as opened the pull
-  request, which is what "is this ours" asks. It does not say whether the branch
-  sits on a fork — that is `isCrossRepository`.
-- `author` on an issue, its `login` in the `by:` column, says who opened it — a
-  person, or an app such as Renovate — and is read for naming them where the
-  start offers an open issue devloop did not write. It does not say whether
-  devloop wrote the issue: devloop writes as the account this runs as, so its own
-  issues are told apart by what they are — a finding by `raised-here`, a map by
-  `untangle:map`, a spec by its children, the tickets and tasks under them by
-  their parent, an unfinished planning by `being-planned`, the issue of a change
-  set aside by `needs-human` alone — and `-` stands where the author's account is
-  gone.
-- `closingIssuesReferences` says which issues this pull request would close on
-  merging, each with its own `state`, and it is read for "which work is this". It
-  is filled from a closing keyword in the body or the commits and is empty
-  without one; a bare `#N` in a title is text and not a link. Empty means the
-  pull request names no work, not that it has none — and a branch name is not
-  this field.
-- `closedByPullRequestsReferences` is the same relationship read from the issue,
-  and it is read for "is this task already built". Its `includeClosedPrs`
-  argument defaults to false, which does **not** mean only open ones come back:
-  merged ones come back as well. Filter on each node's own `state`; never on the
-  argument name.
+- `issues` holds no pull request, in no state. The REST endpoint
+  `repos/jayjay-create/devloop-test-ae/issues` mixes the two.
+- An open pull request can be a draft: `isDraft` says so, and not its state.
+- `viewerDidAuthor` says whether the account this runs as opened it.
+- `author` says who opened an issue, a person or an app, and not whether devloop
+  did, which writes as that same account. Its own issues are known by what they
+  are: a finding by `raised-here`, a map by `untangle:map`, a spec by its
+  children, a ticket or a task by its parent, an unfinished planning by
+  `being-planned`, a change set aside by `needs-human` alone.
+- `closingIssuesReferences` is filled from a closing keyword in the body or the
+  commits. Empty, it means that the pull request names no work; a `#N` in a title
+  and the name of a branch are no such link.
+- `closedByPullRequestsReferences` returns merged pull requests as well, whatever
+  its argument `includeClosedPrs` says, so each node's own `state` is read.
 
-Ask which `raised-here` issues carry a given line of `standards.md`. The close of
-a review asks this of every rule there before it takes one out, and a rule any
-issue cites stays; the line goes in verbatim, as it stands in the file:
+## This project
 
-    gh issue list --label raised-here --state all --limit 500 --json number,body -q 'map(select(.body | contains("THE LINE")) | .number)'
+What this project adds to the tracker stands under this heading. devloop writes
+everything above it anew, and leaves what stands from the heading on as it is.
