@@ -20,7 +20,9 @@ PROJECT = Path(__file__).parent.parent
 LARGE = (
     "Buchung;Wertstellungsdatum;Auftraggeber/Empfänger;Buchungstext;"
     "Verwendungszweck;Betrag;Währung\r\n"
-    "02.12.2026;02.12.2026;Beispielbank;Lastschrift;Kauf;-9.997.760,80;EUR\r\n"
+    "02.12.2026;02.12.2026;Beispielbank;Lastschrift;Kauf;-9.997.675,80;EUR\r\n"
+    # A purpose without blanks that is longer than a line has to break inside.
+    f"02.12.2026;02.12.2026;Beispielshop;Lastschrift;{'X' * 60};-85,00;EUR\r\n"
     "02.12.2026;02.12.2026;Haftpflichtversicherung AG;Lastschrift;Beitrag;-1.234,50;EUR\r\n"
     "03.12.2026;03.12.2026;Erika Muster;Gutschrift;Erlös;9.998.995,30;EUR\r\n"
 )

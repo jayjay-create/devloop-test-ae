@@ -53,7 +53,7 @@ calc((100vw - 56px) / var(--chars) / .56))}
 .row{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 32px;
 align-items:baseline;padding:30px 0;border-bottom:1px solid var(--line)}
 .sum{font-size:min(52px,14vw);line-height:1;white-space:nowrap;margin-left:auto}
-.row details{flex-basis:100%}
+.row details{flex-basis:100%;min-width:0}
 summary{cursor:pointer;color:var(--mute)}
 ul{list-style:none;margin:12px 0 0;padding:0}
 li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 24px;padding:10px 0}
