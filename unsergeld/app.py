@@ -2,6 +2,7 @@
 
 import re
 import threading
+from calendar import monthrange
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import date
@@ -30,6 +31,7 @@ from unsergeld.model import (
     Month,
     Own,
     Rule,
+    SetBudget,
     SetOwn,
     Statement,
     UnreadFile,
@@ -60,6 +62,20 @@ def _own(ibans: tuple[str, ...], names: tuple[str, ...]) -> Own:
         tuple(dict.fromkeys(filter(None, checked))),
         tuple(dict.fromkeys(filter(None, (name.strip() for name in names)))),
     )
+
+
+def _budget(data: Data, category: str, amount: Decimal | None) -> Data:
+    if category not in CATEGORIES:
+        raise InputError(f"Keine Kategorie: {category}")
+    budgets = dict(data.budgets)
+    if amount is None:
+        budgets.pop(category, None)
+    elif amount < 0:
+        raise InputError("Ein Budget kann nicht negativ sein")
+    else:
+        # "-0" is nothing, and is not written back with its sign.
+        budgets[category] = amount.copy_abs()
+    return replace(data, budgets=tuple(budgets.items()))
 
 
 def _said(data: Data, key: BookingKey) -> Decision:
@@ -115,14 +131,23 @@ class Household:
     def view(self, month: Month | None = None) -> View:
         """Reads every statement anew; never writes."""
         statements, unread = self._statements()
-        month = month or Month.of(self._today())
+        today = self._today()
+        month = month or Month.of(today)
         try:
             data = self._store.load()
         except InputError as error:
             return View(month, (), (), Decimal(0), (), unread, data_error=str(error))
         entries = [entry for _, entry in _evaluate(statements, data)]
-        view = summarise(entries, month, unread)
-        return replace(view, own_ibans=data.own.ibans, own_names=data.own.names)
+        view = summarise(entries, data.budgets, month, unread)
+        days_left = None
+        if month == Month.of(today):
+            days_left = monthrange(today.year, today.month)[1] - today.day
+        return replace(
+            view,
+            own_ibans=data.own.ibans,
+            own_names=data.own.names,
+            days_left=days_left,
+        )
 
     def apply(self, command: Command) -> None:
         """Raises InputError with a German message."""
@@ -136,6 +161,8 @@ class Household:
                     data = self._decide(data, token, counts=False)
                 case Categorise(token, category):
                     data = self._categorise(data, token, category)
+                case SetBudget(category, amount):
+                    data = _budget(data, category, amount)
                 case SetOwn(ibans, names):
                     data = replace(data, own=_own(ibans, names))
             self._store.save(data)

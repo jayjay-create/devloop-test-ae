@@ -2,12 +2,32 @@
 
 from collections.abc import Sequence
 from decimal import MAX_PREC, Decimal, localcontext
+from fractions import Fraction
 
 from unsergeld.model import CATEGORIES, Category, Entry, Month, UnreadFile, View
 
 
+def _state(spent: Decimal, budget: Decimal) -> str:
+    # A budget of nothing is kept as long as nothing is spent.
+    if spent <= 0:
+        return "ok"
+    if spent >= budget:
+        return "over"
+    return "warning" if spent * 5 >= budget * 4 else "ok"
+
+
+def _urgency(category: Category) -> Fraction | float:
+    """Over and nearly used up by percentage, which puts over first; then the rest."""
+    if category.budget is None or category.state == "ok":
+        return 0
+    if not category.budget:
+        return -float("inf")
+    return -Fraction(category.spent) / Fraction(category.budget)
+
+
 def summarise(
     entries: Sequence[Entry],
+    budgets: tuple[tuple[str, Decimal], ...],
     month: Month,
     unread_files: tuple[UnreadFile, ...],
 ) -> View:
@@ -20,8 +40,20 @@ def summarise(
         for name in CATEGORIES:
             own = tuple(entry for entry in shown if entry.category == name)
             spent = sum((-entry.booking.amount for entry in own), Decimal(0))
-            categories.append(Category(name, spent, own))
+            budget = dict(budgets).get(name)
+            state = None if budget is None else _state(spent, budget)
+            categories.append(Category(name, spent, own, budget, state))
         total = sum((category.spent for category in categories), Decimal(0))
+        covered = [
+            (each, each.budget) for each in categories if each.budget is not None
+        ]
+        remaining = (
+            sum((budget - each.spent for each, budget in covered), Decimal(0))
+            if covered
+            else None
+        )
+        # The sort is stable, so the rest keeps the order of CATEGORIES.
+        categories.sort(key=_urgency)
     return View(
         month,
         months,
@@ -33,4 +65,6 @@ def summarise(
         not_counted=tuple(
             entry for entry in shown if entry.kind in ("transfer", "excluded")
         ),
+        budgets=budgets,
+        remaining=remaining,
     )

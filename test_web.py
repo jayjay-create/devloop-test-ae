@@ -1,4 +1,6 @@
+import html
 import http.client
+import json
 import re
 import socket
 import tempfile
@@ -30,10 +32,14 @@ class ServerTest(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.folder = Path(temporary.name)
+        self.today = TODAY
         household = Household(
-            self.folder, Store(self.folder / "unser-geld.json"), today=lambda: TODAY
+            self.folder,
+            Store(self.folder / "unser-geld.json"),
+            today=lambda: self.today,
         )
-        server = create_server(household, 0, today=lambda: TODAY)
+        self.sorted_tokens = set()
+        server = create_server(household, 0, today=lambda: self.today)
         self.address, self.port = server.server_address[:2]
         thread = threading.Thread(target=server.serve_forever, args=(0.01,))
         thread.start()
@@ -72,7 +78,7 @@ class ServerTest(unittest.TestCase):
 
         page = self.page()
 
-        self.assertIn('<div class="big">1.235 €</div>', page)
+        self.assertIn('<div class="big" style="--chars:7">1.235 €</div>', page)
         self.assertIn("Dezember 2026", page)
         self.assertEqual(
             re.findall(r'<h3>(.*?)</h3><span class="sum">(.*?)</span>', page),
@@ -428,12 +434,13 @@ class ServerTest(unittest.TestCase):
 
     def assert_refused(self, status, fields, **request):
         self.doubtful()
-        for path in ("/confirm", "/exclude", "/categorise", "/own"):
+        for path in ("/confirm", "/exclude", "/categorise", "/budget", "/own"):
             with self.subTest(path=path, **request):
                 form = {
                     "token": self.card_token(),
                     "category": "Freizeit",
                     "names": "Fremd",
+                    "amount": "1",
                     **fields,
                 }
 
@@ -519,6 +526,436 @@ class ServerTest(unittest.TestCase):
 
         self.assertEqual(response.status, 500)
         self.assertIn("Die Änderung konnte nicht gespeichert werden", body)
+
+    def set_budget(self, category, amount, **more):
+        form = {"csrf": self.csrf(), "category": category, "amount": amount, **more}
+        return self.post("/budget", form)
+
+    def budgets(self):
+        return json.loads(self.data() or b"{}").get("budgets", {})
+
+    def budget_fields(self, page):
+        """What each budget field holds, by category."""
+        found = re.findall(
+            r'action="/budget">.*?name="category" value="([^"]+)">'
+            r'.*?name="amount"[^>]* value="([^"]*)"',
+            page,
+        )
+        return dict(found)
+
+    def test_a_budget_is_entered_in_german_and_the_month_is_returned_to(self):
+        self.write("a.csv", row("02.11.2026", "-5,00"))
+        before = self.page("/?monat=2026-11")
+        self.assertEqual(
+            self.budget_fields(before),
+            dict.fromkeys(
+                ["Wohnen", "Lebensmittel", "Mobilität", "Freizeit", "Sonstiges"], ""
+            ),
+        )
+
+        response, _ = self.set_budget("Wohnen", " 1.200,50 ", monat="2026-11")
+
+        self.assertEqual(response.status, 303)
+        self.assertEqual(response.headers["Location"], "/?monat=2026-11")
+        self.assertEqual(self.budgets(), {"Wohnen": "1200.50"})
+        self.assertEqual(self.budget_fields(self.page())["Wohnen"], "1.200,50")
+
+    def test_a_budget_form_without_its_amount_takes_nothing_away(self):
+        self.set_budget("Wohnen", "900")
+
+        response, body = self.post(
+            "/budget", {"csrf": self.csrf(), "category": "Wohnen"}
+        )
+
+        self.assertEqual(response.status, 400)
+        self.assertIn("Der Betrag fehlt", body)
+        self.assertEqual(self.budgets(), {"Wohnen": "900"})
+        self.assertEqual(self.budget_fields(body)["Wohnen"], "900,00")
+
+    def test_an_empty_budget_takes_it_away(self):
+        self.set_budget("Wohnen", "900")
+
+        response, _ = self.set_budget("Wohnen", " ")
+
+        self.assertEqual(response.status, 303)
+        self.assertEqual(self.budgets(), {})
+
+    def test_a_refused_budget_comes_back_as_typed_and_changes_nothing(self):
+        self.write("a.csv", row("02.11.2026", "-5,00"))
+        self.set_budget("Freizeit", "50")
+        before = self.data()
+        for typed, message in (
+            ("1200.50", "Kein Betrag: 1200.50"),
+            ("12 Euro", "Kein Betrag: 12 Euro"),
+            ('"<b>', "Kein Betrag: &quot;&lt;b&gt;"),
+            ("1,234", "Kein Betrag: 1,234"),
+            ("-5", "Ein Budget kann nicht negativ sein"),
+        ):
+            with self.subTest(typed=typed):
+                response, body = self.set_budget("Wohnen", typed, monat="2026-11")
+
+                self.assertEqual(response.status, 400)
+                self.assertIn(message, body)
+                escaped = html.escape(typed)
+                fields = self.budget_fields(body)
+                self.assertEqual(
+                    (fields["Wohnen"], fields["Freizeit"]), (escaped, "50,00")
+                )
+                self.assertIn('<details class="more" open><summary>Einstellungen', body)
+                self.assertIn('<a href="/?monat=2026-12">', body)
+                self.assertEqual(self.data(), before)
+
+    def rows(self, page):
+        """The text of each category row without its bookings."""
+        found = re.findall(
+            r'<section class="row[^"]*">(.*?)</section>', page, re.DOTALL
+        )
+        rows = []
+        for each in found:
+            each = re.sub(r"<details.*?</details>", "", each, flags=re.DOTALL)
+            text = html.unescape(re.sub(r"<[^>]+>", " ", each))
+            rows.append(" ".join(text.split()))
+        return rows
+
+    def bars(self, page):
+        return re.findall(r'<div class="bar"[^>]*><i style="width:([\d.]+)%">', page)
+
+    def spend(self, **spent):
+        """Outgoing money of December, put into the named categories."""
+        for category, amount in spent.items():
+            self.write(f"{category}.csv", row("02.12.2026", amount, "", category))
+            [token] = [
+                token
+                for token, _, _ in self.forms(self.page())
+                if token not in self.sorted_tokens
+            ]
+            self.sorted_tokens.add(token)
+            self.post(
+                "/categorise",
+                {"csrf": self.csrf(), "token": token, "category": category},
+            )
+
+    def test_the_rows_say_in_words_how_each_budget_stands(self):
+        for category, budget in (
+            ("Wohnen", "100"),
+            ("Lebensmittel", "100"),
+            ("Mobilität", "100"),
+            ("Freizeit", "1.000,50"),
+        ):
+            self.set_budget(category, budget)
+        self.spend(Wohnen="-136,00", Lebensmittel="-80,00", Mobilität="-10,00")
+        self.spend(Sonstiges="-7,00")
+
+        page = self.page()
+
+        self.assertEqual(
+            self.rows(page),
+            [
+                "Wohnen ▲ 36 € über Budget 136 € von 100 €",
+                "Lebensmittel ● fast aufgebraucht 80 € von 100 €",
+                "Mobilität ✓ in Ordnung 10 € von 100 €",
+                # A budget without a booking has a row, too.
+                "Freizeit ✓ in Ordnung 0 € von 1.000,50 €",
+                "Sonstiges 7 €",
+            ],
+        )
+        self.assertEqual(self.bars(page), ["100", "80", "10", "0"])
+        self.assertEqual(
+            re.findall(r'<section class="row ([a-z]+)">', page),
+            ["over", "warning", "ok", "ok"],
+        )
+        self.assertNotIn("Ohne Buchungen", page)
+
+    def test_a_budget_just_used_up_does_not_say_nothing_is_above_it(self):
+        self.set_budget("Sonstiges", "100")
+        for amount, words in (
+            ("-100,00", "▲ Budget aufgebraucht"),
+            ("-100,40", "▲ 0,40 € über Budget"),
+            ("-101,40", "▲ 1 € über Budget"),
+        ):
+            with self.subTest(amount=amount):
+                self.write("a.csv", row("02.12.2026", amount))
+
+                [text] = self.rows(self.page())
+
+                self.assertIn(words, text)
+
+    def test_a_category_without_bookings_or_budget_is_named_below_the_rows(self):
+        self.set_budget("Wohnen", "100")
+        self.write("a.csv", row("02.12.2026", "-1,00"))
+
+        page = self.page()
+
+        quiet = "Ohne Buchungen: Lebensmittel, Mobilität, Freizeit"
+        self.assertIn(f'<p class="quiet">{quiet}</p>', page)
+        self.assertLess(page.rindex('<section class="row'), page.index(quiet))
+        self.assertNotIn("0 Buchungen", page)
+
+    def hero(self, page):
+        """State, big number and sentences of the month."""
+        match = re.search(r'<section class="hero ?([a-z]*)">(.*?)</section>', page)
+        texts = re.findall(r">([^<]+)<", match[2] + "<")
+        return (match[1], *texts)
+
+    def test_the_big_number_is_what_the_budgets_leave(self):
+        self.set_budget("Wohnen", "500")
+        self.set_budget("Freizeit", "100")
+        self.spend(Freizeit="-30,00")
+        # No budget covers it, so it takes nothing away.
+        self.spend(Sonstiges="-7,00")
+
+        self.assertEqual(
+            self.hero(self.page()),
+            (
+                "ok",
+                "570 €",
+                "bleiben für die letzten 8 Tage.",
+                "Diesen Monat ist alles in Ordnung.",
+            ),
+        )
+
+    def test_the_sentence_names_what_is_over_before_what_is_nearly_used_up(self):
+        for category in ("Wohnen", "Lebensmittel", "Mobilität", "Freizeit"):
+            self.set_budget(category, "100")
+        self.spend(Wohnen="-85,00")
+        self.assertEqual(self.hero(self.page())[0], "warning")
+        self.assertEqual(self.hero(self.page())[-1], "Wohnen wird knapp.")
+        self.spend(Lebensmittel="-90,00")
+        self.assertEqual(
+            self.hero(self.page())[-1], "Lebensmittel und Wohnen werden knapp."
+        )
+        self.spend(Mobilität="-101,00")
+        self.assertEqual(self.hero(self.page())[0], "over")
+        self.assertEqual(self.hero(self.page())[-1], "Mobilität ist über dem Budget.")
+        self.spend(Freizeit="-200,00")
+
+        page = self.page()
+
+        self.assertEqual(
+            self.hero(page)[-1], "Freizeit und Mobilität sind über dem Budget."
+        )
+        self.assertNotIn("knapp", page)
+        self.assertNotIn("alles in Ordnung", page)
+
+    def test_more_than_all_budgets_is_said_in_words(self):
+        self.set_budget("Sonstiges", "100")
+        self.write("a.csv", row("02.12.2026", "-136,00"))
+
+        self.assertEqual(
+            self.hero(self.page()),
+            (
+                "over",
+                "36 €",
+                "mehr ausgegeben als alle Budgets, noch 8 Tage.",
+                "Sonstiges ist über dem Budget.",
+            ),
+        )
+
+    def test_a_past_month_is_worded_as_past(self):
+        self.set_budget("Sonstiges", "100")
+        for amount, expected in (
+            (
+                "-10,00",
+                (
+                    "ok",
+                    "90 €",
+                    "blieben im November 2026 übrig.",
+                    "In diesem Monat war alles in Ordnung.",
+                ),
+            ),
+            (
+                "-90,00",
+                (
+                    "warning",
+                    "10 €",
+                    "blieben im November 2026 übrig.",
+                    "Sonstiges wurde knapp.",
+                ),
+            ),
+            (
+                "-136,00",
+                (
+                    "over",
+                    "36 €",
+                    "mehr als alle Budgets im November 2026.",
+                    "Sonstiges war über dem Budget.",
+                ),
+            ),
+        ):
+            with self.subTest(amount=amount):
+                self.write("a.csv", row("02.11.2026", amount))
+
+                page = self.page("/?monat=2026-11")
+
+                self.assertEqual(self.hero(page), expected)
+                self.assertNotIn("Tage", page)
+
+    def test_the_current_month_without_bookings_shows_what_the_budgets_leave(self):
+        self.set_budget("Wohnen", "100")
+
+        page = self.page()
+
+        self.assertEqual(self.hero(page)[1], "100 €")
+        self.assertIn("Im Dezember 2026 gibt es noch keine Buchungen.", page)
+        past = self.page("/?monat=2026-11")
+        self.assertIn("Im November 2026 gibt es keine Buchungen.", past)
+        self.assertNotIn('class="big"', past)
+
+    def unread(self):
+        self.write("kaputt.csv", row("02.12.2026", "x"))
+
+    def assert_no_all_clear(self, page):
+        self.assertIn("Die Summen sind unvollständig.", page)
+        for claim in ("in Ordnung", 'class="hero ok"', 'class="row ok"'):
+            self.assertNotIn(claim, page)
+
+    def test_an_unread_file_takes_the_all_clear_from_the_month(self):
+        self.set_budget("Sonstiges", "100")
+        for day, month, sentence in (
+            ("02.12.2026", "2026-12", "Diesen Monat ist alles in Ordnung."),
+            ("02.11.2026", "2026-11", "In diesem Monat war alles in Ordnung."),
+        ):
+            with self.subTest(month=month):
+                self.write("a.csv", row(day, "-10,00"))
+                self.assertIn(sentence, self.page(f"/?monat={month}"))
+                self.unread()
+
+                page = self.page(f"/?monat={month}")
+
+                self.assert_no_all_clear(page)
+                self.assertNotIn('<p class="state">', page)
+                self.assertEqual(self.rows(page), ["Sonstiges 10 € von 100 €"])
+                self.assertEqual(self.bars(page), ["10"])
+                self.assertEqual(self.hero(page)[1], "90 €")
+                quiet = "Ohne gelesene Buchungen: Wohnen, Lebensmittel"
+                self.assertIn(quiet, page)
+                self.assertNotIn("Ohne Buchungen", page)
+                (self.folder / "kaputt.csv").unlink()
+
+    def test_with_an_unread_file_no_month_is_said_to_have_no_bookings(self):
+        self.unread()
+        current = "In den gelesenen Dateien gibt es im Dezember 2026 keine Buchungen."
+        earlier = "In den gelesenen Dateien gibt es im November 2026 keine Buchungen."
+        for budget in ("", "100"):
+            self.set_budget("Wohnen", budget)
+            for path, sentence in (("/", current), ("/?monat=2026-11", earlier)):
+                with self.subTest(budget=budget, path=path):
+                    page = self.page(path)
+
+                    self.assert_no_all_clear(page)
+                    self.assertIn(sentence, page)
+                    self.assertNotIn("Im Dezember 2026 gibt es", page)
+                    self.assertNotIn("Im November 2026 gibt es", page)
+                    self.assertNotIn("Ohne Buchungen", page)
+
+    def test_an_unread_file_leaves_the_warnings(self):
+        self.set_budget("Sonstiges", "100")
+        self.set_budget("Wohnen", "100")
+        self.unread()
+        for amount, words, sentence in (
+            ("-80,00", "● fast aufgebraucht", "Sonstiges wird knapp."),
+            ("-136,00", "▲ 36 € über Budget", "Sonstiges ist über dem Budget."),
+        ):
+            with self.subTest(amount=amount):
+                self.write("a.csv", row("02.12.2026", amount))
+
+                page = self.page()
+
+                self.assert_no_all_clear(page)
+                self.assertIn(words, self.rows(page)[0])
+                self.assertEqual(self.hero(page)[-1], sentence)
+
+    def test_the_budgets_are_entered_under_the_settings(self):
+        page = self.page()
+
+        [settings] = re.findall(
+            r"<summary>Einstellungen</summary>(.*?)</details>", page, re.DOTALL
+        )
+        self.assertEqual(settings.count('action="/budget"'), 5)
+        self.assertEqual(page.count('action="/budget"'), 5)
+
+    def test_several_names_are_joined_and_take_the_plural(self):
+        names = ("Wohnen", "Lebensmittel", "Mobilität")
+        for category in names:
+            self.set_budget(category, "100")
+        for amount, month, sentence in (
+            ("-85,00", 12, "Wohnen, Lebensmittel und Mobilität werden knapp."),
+            ("-85,00", 11, "Wohnen, Lebensmittel und Mobilität wurden knapp."),
+            ("-120,00", 12, "Wohnen, Lebensmittel und Mobilität sind über dem Budget."),
+            (
+                "-120,00",
+                11,
+                "Wohnen, Lebensmittel und Mobilität waren über dem Budget.",
+            ),
+        ):
+            with self.subTest(sentence=sentence):
+                for path in self.folder.glob("*.csv"):
+                    path.unlink()
+                # Seen from a later day, the same month is past.
+                self.today = TODAY
+                self.sorted_tokens.clear()
+                self.spend(**dict.fromkeys(names, amount))
+                self.today = TODAY if month == 12 else date(2027, 1, 5)
+
+                page = self.page("/?monat=2026-12")
+
+                self.assertEqual(self.hero(page)[-1], sentence)
+
+    def test_the_days_left_are_worded(self):
+        self.set_budget("Sonstiges", "100")
+        for spent, day, words in (
+            ("-10,00", 29, "bleiben für die letzten 2 Tage."),
+            ("-10,00", 30, "bleiben für den letzten Tag."),
+            ("-10,00", 31, "bleiben für heute."),
+            ("-110,00", 29, "mehr ausgegeben als alle Budgets, noch 2 Tage."),
+            ("-110,00", 30, "mehr ausgegeben als alle Budgets, noch 1 Tag."),
+            ("-110,00", 31, "mehr ausgegeben als alle Budgets."),
+        ):
+            with self.subTest(spent=spent, day=day):
+                self.write("a.csv", row("02.12.2026", spent))
+                self.today = date(2026, 12, day)
+
+                self.assertEqual(self.hero(self.page())[2], words)
+
+    def test_an_excess_below_half_a_euro_is_not_shown_as_nothing(self):
+        self.set_budget("Sonstiges", "100")
+        self.write("a.csv", row("02.12.2026", "-100,40"))
+
+        self.assertEqual(self.hero(self.page())[1], "0,40 €")
+
+    def test_more_money_back_than_spent_leaves_the_bar_empty(self):
+        self.set_budget("Freizeit", "100")
+        self.spend(Freizeit="-5,00")
+        self.write("b.csv", row("03.12.2026", "20,00", "", "Zurück"))
+        token = next(
+            token for token, _, _ in self.forms(self.page())
+            if token not in self.sorted_tokens
+        )  # fmt: skip
+        self.post(
+            "/categorise",
+            {"csrf": self.csrf(), "token": token, "category": "Freizeit"},
+        )
+
+        page = self.page()
+
+        self.assertEqual(self.rows(page), ["Freizeit ✓ in Ordnung -15 € von 100 €"])
+        self.assertEqual(self.bars(page), ["0"])
+
+    def test_a_budget_that_cannot_be_saved_comes_back_as_typed(self):
+        self.set_budget("Wohnen", "900")
+        csrf = self.csrf()
+        before = self.data()
+        self.folder.chmod(0o500)
+        self.addCleanup(self.folder.chmod, 0o700)
+
+        response, body = self.post(
+            "/budget", {"csrf": csrf, "category": "Wohnen", "amount": "1.234,5"}
+        )
+
+        self.assertEqual(response.status, 500)
+        self.assertEqual(self.budget_fields(body)["Wohnen"], "1.234,5")
+        self.assertIn('<details class="more" open><summary>Einstellungen', body)
+        self.assertEqual(self.data(), before)
 
     def forms(self, page):
         """Token, chosen and offered categories of each category form."""

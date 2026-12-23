@@ -27,36 +27,46 @@ _MARK = '<small class="doubt">● bitte bestätigen</small>'
 
 _STYLE = """
 :root{color-scheme:light dark;--bg:#faf9f5;--soft:#f0eee6;--ink:#141413;--mute:#6b6a63;
---line:#e3e0d5;--warn:#a96a0f;--warnbg:#f6e7c8;
+--line:#e3e0d5;--ok:#56703f;--warn:#a96a0f;--over:#b0391f;--warnbg:#f6e7c8;
 --serif:ui-serif,"New York","Iowan Old Style",Georgia,serif;
 --sans:ui-sans-serif,-apple-system,"Segoe UI",sans-serif}
 @media (prefers-color-scheme:dark){:root{--bg:#1c1b19;--soft:#282622;--ink:#f4f1e8;
---mute:#aaa699;--line:#3a3731;--warn:#e6b15c;--warnbg:#43341b}}
+--mute:#aaa699;--line:#3a3731;--ok:#a9c48c;--warn:#e6b15c;--over:#f08d70;
+--warnbg:#43341b}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 var(--sans)}
 main{max-width:1040px;margin:0 auto;padding:40px 28px 100px;
 font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;
 gap:16px;margin-bottom:64px}
-header b{font-size:19px;font-family:var(--serif)}
+header b{font-size:19px}
 a{color:inherit;text-decoration:none}
 nav{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
 nav a{background:var(--soft);border:1px solid var(--line);
 border-radius:999px;padding:7px 18px}
 h2,h3{font-weight:400;margin:0}
-h3{font-size:21px;font-weight:600}
+h3{font-size:21px;font-weight:700}
 .big,.sum,.hero p,h2{font-family:var(--serif);letter-spacing:-.02em}
 .hero{text-align:center}
 .big{font-size:clamp(80px,17vw,180px);line-height:1;white-space:nowrap}
 /* A long number shrinks to the width that main leaves it. */
 .big[style]{font-size:min(clamp(80px,17vw,180px),
 calc((100vw - 56px) / var(--chars) / .56))}
-.hero p{font-size:28px;line-height:1.3;margin:12px 0}
+.hero p{font-size:28px;font-weight:400;line-height:1.3;margin:12px 0}
+.ok{--c:var(--ok)}.warning{--c:var(--warn)}.over{--c:var(--over)}
+.state{display:block;color:var(--c);font-weight:600}
 .categories{margin-top:72px}
 .row{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 32px;
-align-items:baseline;padding:30px 0;border-bottom:1px solid var(--line)}
+align-items:baseline;padding:30px 0}
+/* Where no bar parts two rows, a line does. */
+.row:not(.ok,.warning,.over,.unknown){border-bottom:1px solid var(--line)}
 .sum{font-size:min(52px,14vw);line-height:1;white-space:nowrap;margin-left:auto}
 .row details{flex-basis:100%;min-width:0}
+.figures{margin-left:auto;text-align:right}
+.of{display:block;color:var(--mute)}
+.bar{flex-basis:100%;height:8px;border-radius:9px;background:var(--soft);
+overflow:hidden}
+.bar i{display:block;height:100%;background:var(--c,var(--mute))}
 summary{cursor:pointer;color:var(--mute)}
 .quiet{color:var(--mute);margin:24px 0 0}
 ul{list-style:none;margin:12px 0 0;padding:0}
@@ -84,12 +94,16 @@ padding:24px 28px;margin-bottom:14px}
 button,select{font:inherit;color:inherit;background:var(--soft);
 border:1px solid var(--line);border-radius:999px;padding:7px 18px;cursor:pointer}
 .ask button{background:var(--bg)}
-button:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--warn);
+input,textarea{font:inherit;color:inherit;background:var(--soft);
+border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+input{display:block;width:100%;max-width:14em}
+.budget{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 14px}
+.budget label{margin:8px 0 0}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--warn);
 outline-offset:2px}
 .doubt{color:var(--warn)}
 label{display:block;margin:16px 0}
-textarea{display:block;width:100%;font:inherit;color:inherit;background:var(--soft);
-border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+textarea{display:block;width:100%}
 """
 
 
@@ -109,9 +123,12 @@ def _whole_euros(amount: Decimal) -> str:
 
 
 def _total(amount: Decimal) -> str:
-    text = _whole_euros(amount)
-    # Up to seven characters fit a phone at full size.
-    length = f' style="--chars:{len(text)}"' if len(text) > 7 else ""
+    return _big(_whole_euros(amount))
+
+
+def _big(text: str) -> str:
+    # Up to six characters fit 320 px at full size, also in a wide serif.
+    length = f' style="--chars:{len(text)}"' if len(text) > 6 else ""
     return f'<div class="big"{length}>{text}</div>'
 
 
@@ -193,34 +210,152 @@ def _count(entries: tuple[Entry, ...]) -> str:
     return "1 Buchung" if len(entries) == 1 else f"{len(entries)} Buchungen"
 
 
-def _category(category: Category, forms: _Forms) -> str:
-    state = " open" if forms.holds_chosen(category.entries) else ""
-    bookings = (
-        f"<details{state}><summary>{_count(category.entries)}</summary>"
-        f"{_entries(category.entries, -1, forms)}</details>"
-    )
+def _exact_euros(amount: Decimal) -> str:
+    """Whole euros where nothing is lost by it, as a budget is mostly typed."""
+    return _whole_euros(amount) if amount == amount.to_integral() else _euros(amount)
+
+
+def _excess(amount: Decimal) -> str:
+    """Never "0 €" for something that is there."""
+    whole = _whole_euros(amount)
+    return _euros(amount) if whole == "0 €" else whole
+
+
+def _state(spent: Decimal, budget: Decimal, state: str) -> str:
+    if state == "ok":
+        return "✓ in Ordnung"
+    if state == "warning":
+        return "● fast aufgebraucht"
+    with localcontext(prec=MAX_PREC):
+        above = spent - budget
+    if not above:
+        return "▲ Budget aufgebraucht"
+    return f'▲ <span class="amount">{_excess(above)}</span> über Budget'
+
+
+def _bar(spent: Decimal, budget: Decimal, state: str) -> str:
+    width = Decimal(100)
+    if state != "over":
+        with localcontext(prec=MAX_PREC):
+            # Rounded down, so that only a used up budget fills the bar.
+            width = max(spent, Decimal(0)) * 100 // budget if budget else Decimal(0)
+    return f'<div class="bar" aria-hidden="true"><i style="width:{width}%"></i></div>'
+
+
+def _judged(state: str, complete: bool) -> str:
+    """What may be said of a state: more bookings can only make "ok" untrue."""
+    return "unknown" if state == "ok" and not complete else state
+
+
+def _category(category: Category, forms: _Forms, complete: bool) -> str:
+    bookings = ""
+    if category.entries:
+        unfolded = " open" if forms.holds_chosen(category.entries) else ""
+        bookings = (
+            f"<details{unfolded}><summary>{_count(category.entries)}</summary>"
+            f"{_entries(category.entries, -1, forms)}</details>"
+        )
+    name = f"<h3>{escape(category.name)}</h3>"
+    total = f'<span class="sum">{_whole_euros(category.spent)}</span>'
+    spent, budget, state = category.spent, category.budget, category.state
+    if budget is None or state is None:
+        return f'<section class="row">{name}{total}{bookings}</section>'
+    state = _judged(state, complete)
+    words = ""
+    if state != "unknown":
+        words = f'<span class="state">{_state(spent, budget, state)}</span>'
     return (
-        f'<section class="row"><h3>{escape(category.name)}</h3>'
-        f'<span class="sum">{_whole_euros(category.spent)}</span>{bookings}</section>'
+        f'<section class="row {state}">'
+        f"<div>{name}{words}</div>"
+        f'<div class="figures">{total}<span class="of">von '
+        f'<span class="amount">{_exact_euros(budget)}</span></span></div>'
+        f"{_bar(spent, budget, state)}{bookings}</section>"
     )
 
 
-def _categories(categories: tuple[Category, ...], forms: _Forms) -> str:
-    rows = "".join(_category(each, forms) for each in categories if each.entries)
-    empty = ", ".join(escape(each.name) for each in categories if not each.entries)
-    quiet = f'<p class="quiet">Ohne Buchungen: {empty}</p>' if empty else ""
+def _categories(categories: tuple[Category, ...], forms: _Forms, complete: bool) -> str:
+    shown = [each for each in categories if each.entries or each.budget is not None]
+    rows = "".join(_category(each, forms, complete) for each in shown)
+    empty = ", ".join(escape(each.name) for each in categories if each not in shown)
+    without = "Ohne Buchungen" if complete else "Ohne gelesene Buchungen"
+    quiet = f'<p class="quiet">{without}: {empty}</p>' if empty else ""
     return f'<div class="categories">{rows}{quiet}</div>'
 
 
-def _figures(view: View, today: date, forms: _Forms) -> str:
-    if view.month not in view.months:
-        return f"<h2>Im {_name(view.month)} gibt es keine Buchungen.</h2>"
-    so_far = "bisher " if view.month == Month.of(today) else ""
+def _named(names: list[str]) -> str:
+    *most, last = names
+    return f"{', '.join(most)} und {last}" if most else last
+
+
+def _verdict(view: View, past: bool) -> tuple[str, str]:
+    """The state of the month and the sentence that says it."""
+    for state, one, many, ending in (
+        ("over", ("ist", "war"), ("sind", "waren"), "über dem Budget"),
+        ("warning", ("wird", "wurde"), ("werden", "wurden"), "knapp"),
+    ):
+        names = [escape(each.name) for each in view.categories if each.state == state]
+        if names:
+            verb = (one if len(names) == 1 else many)[past]
+            return state, f"{_named(names)} {verb} {ending}."
+    if past:
+        return "ok", "In diesem Monat war alles in Ordnung."
+    return "ok", "Diesen Monat ist alles in Ordnung."
+
+
+def _left(view: View, remaining: Decimal, past: bool) -> str:
+    """The words under what the budgets leave, or what goes beyond them."""
+    month = _name(view.month)
+    days = view.days_left
+    if remaining < 0:
+        if past:
+            return f"mehr als alle Budgets im {month}."
+        rest = {None: "", 0: "", 1: ", noch 1 Tag"}.get(days, f", noch {days} Tage")
+        return f"mehr ausgegeben als alle Budgets{rest}."
+    if past:
+        return f"blieben im {month} übrig."
+    if days is None:
+        return f"bleiben im {month}."
+    short = {0: "für heute", 1: "für den letzten Tag"}
+    return f"bleiben {short.get(days, f'für die letzten {days} Tage')}."
+
+
+def _hero(view: View, today: date, complete: bool) -> str:
+    remaining = view.remaining
+    if remaining is None:
+        so_far = "bisher " if view.month == Month.of(today) else ""
+        return (
+            f'<section class="hero">{_total(view.total_spent)}'
+            f"<p>{so_far}ausgegeben im {_name(view.month)}.</p></section>"
+        )
+    past = view.month < Month.of(today)
+    state, sentence = _verdict(view, past)
+    state = _judged(state, complete)
+    said = "" if state == "unknown" else f'<p class="state">{sentence}</p>'
+    number = _total(remaining)
+    if remaining < 0:
+        # The words say which way it goes, so the number stands without a sign.
+        number = _big(_excess(remaining.copy_abs()))
     return (
-        f'<section class="hero">{_total(view.total_spent)}'
-        f"<p>{so_far}ausgegeben im {_name(view.month)}.</p></section>"
-        f"{_categories(view.categories, forms)}"
+        f'<section class="hero {state}">{number}'
+        f"<p>{_left(view, remaining, past)}</p>{said}</section>"
     )
+
+
+def _figures(view: View, today: date, forms: _Forms) -> str:
+    # With a file left out, nothing is said that only all bookings would prove.
+    complete = not view.unread_files
+    where = "Im" if complete else "In den gelesenen Dateien gibt es im"
+    month = _name(view.month)
+    empty = ""
+    if view.month not in view.months:
+        # A month that has begun already has budgets to show.
+        if view.month != Month.of(today) or view.remaining is None:
+            none = f"{month} gibt es" if complete else month
+            return f"<h2>{where} {none} keine Buchungen.</h2>"
+        none = f"{month} gibt es noch" if complete else month
+        empty = f'<p class="quiet">{where} {none} keine Buchungen.</p>'
+    rows = _categories(view.categories, forms, complete)
+    return f"{_hero(view, today, complete)}{rows}{empty}"
 
 
 def _button(action: str, label: str, token: str, month: Month, csrf: str) -> str:
@@ -320,7 +455,32 @@ def _area(name: str, label: str, content: str) -> str:
     return f'<label>{label}<textarea name="{name}" rows="3">\n{text}</textarea></label>'
 
 
-def _settings(view: View, csrf: str, typed: tuple[str, str] | None) -> str:
+def _budgets(view: View, csrf: str, typed: tuple[str, str] | None) -> str:
+    """One form per category, so that a refusal concerns one field only."""
+    stored = dict(view.budgets)
+    forms = []
+    for name in CATEGORIES:
+        value = format_amount(stored[name]) if name in stored else ""
+        if typed is not None and typed[0] == name:
+            value = typed[1]
+        forms.append(
+            f'<form class="budget" method="post" action="/budget">'
+            f"{_hidden(csrf, view.month)}"
+            f'<input type="hidden" name="category" value="{name}">'
+            f"<label>Budget {name} in Euro"
+            f'<input name="amount" inputmode="decimal" autocomplete="off" '
+            f'value="{escape(value)}"></label><button>Übernehmen</button></form>'
+        )
+    hint = "Ein Budget gilt für jeden Monat. Ein leeres Feld heißt: kein Budget."
+    return f"<p><small>{hint}</small></p>{''.join(forms)}"
+
+
+def _settings(
+    view: View,
+    csrf: str,
+    typed: tuple[str, str] | None,
+    budget: tuple[str, str] | None,
+) -> str:
     stored = ("\n".join(view.own_ibans), "\n".join(view.own_names))
     ibans, names = typed or stored
     form = (
@@ -329,7 +489,8 @@ def _settings(view: View, csrf: str, typed: tuple[str, str] | None) -> str:
         f"{_area('names', 'Eigene Namen, einer je Zeile', names)}"
         "<button>Speichern</button></form>"
     )
-    return _fold("Einstellungen", form, unfolded=typed is not None)
+    unfolded = typed is not None or budget is not None
+    return _fold("Einstellungen", _budgets(view, csrf, budget) + form, unfolded)
 
 
 def _unread(view: View) -> str:
@@ -356,11 +517,13 @@ def render(
     csrf: str = "",
     typed: tuple[str, str] | None = None,
     chosen: tuple[str, str] | None = None,
+    budget: tuple[str, str] | None = None,
 ) -> str:
     """Without a view the page holds the message only.
 
     typed: what a refused settings form held, shown in place of what is stored.
     chosen: the same for a refused category form, as token and category.
+    budget: the same for a refused budget form, as category and amount.
     """
     choice = body = ""
     if view is not None and view.data_error:
@@ -377,7 +540,7 @@ def render(
             + _asks(view, today, csrf)
             + _income(view, forms)
             + _not_counted(view, csrf)
-            + _settings(view, csrf, typed)
+            + _settings(view, csrf, typed, budget)
         )
     return (
         '<!doctype html>\n<html lang="de">\n<head>\n<meta charset="utf-8">\n'

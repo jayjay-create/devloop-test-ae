@@ -28,6 +28,12 @@ incoming money is not counted until you assign it under "Einnahmen". Choose
 "Einnahme (keine Kategorie)" on a refund to make it income again: every rule
 that matches it is removed, for the spending it sorted as well.
 
+Give a category a monthly budget under "Einstellungen"; it holds for every month,
+and an empty field removes it. The page then shows what the budgets leave. A
+category from 80 percent of its budget is marked as nearly used up, one from
+100 percent as used up or over, in words and in colour, and these stand first.
+Spending in a category without a budget does not lower what is left.
+
 Enter your own IBANs and names under "Einstellungen", so that money moved between
 your accounts does not count. A booking that may be a transfer or a duplicate
 counts and is listed under "Bitte kurz bestätigen" until you decide. What you

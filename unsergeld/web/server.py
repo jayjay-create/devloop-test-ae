@@ -4,6 +4,7 @@ import re
 import secrets
 from collections.abc import Callable
 from datetime import date
+from decimal import Decimal
 from functools import partial
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,8 +12,16 @@ from typing import Any
 from urllib.parse import parse_qs
 
 from unsergeld.app import Household
-from unsergeld.german import InputError
-from unsergeld.model import Categorise, Command, Confirm, Exclude, Month, SetOwn
+from unsergeld.german import InputError, parse_amount
+from unsergeld.model import (
+    Categorise,
+    Command,
+    Confirm,
+    Exclude,
+    Month,
+    SetBudget,
+    SetOwn,
+)
 from unsergeld.web.page import render
 
 _HEADERS = {
@@ -37,6 +46,22 @@ def _lines(fields: dict[str, list[str]], name: str) -> tuple[str, ...]:
     return tuple(_field(fields, name).splitlines())
 
 
+def _budget(fields: dict[str, list[str]]) -> Decimal | None:
+    """The amount as typed; an empty field takes the budget away."""
+    if "amount" not in fields:
+        # A field that was not sent is not one that was emptied.
+        raise InputError("Der Betrag fehlt")
+    text = _field(fields, "amount").strip()
+    if not text:
+        return None
+    try:
+        return parse_amount(text)
+    except ValueError:
+        raise InputError(
+            f"Kein Betrag: {text}. Schreibt ihn wie 900 oder 1.200,50."
+        ) from None
+
+
 # What the form sent to each address asks for.
 _COMMANDS: dict[str, Callable[[dict[str, list[str]]], Command]] = {
     "/confirm": lambda fields: Confirm(_field(fields, "token")),
@@ -44,6 +69,7 @@ _COMMANDS: dict[str, Callable[[dict[str, list[str]]], Command]] = {
     "/categorise": lambda fields: Categorise(
         _field(fields, "token"), _field(fields, "category")
     ),
+    "/budget": lambda fields: SetBudget(_field(fields, "category"), _budget(fields)),
     "/own": lambda fields: SetOwn(_lines(fields, "ibans"), _lines(fields, "names")),
 }
 
@@ -131,18 +157,21 @@ class _Handler(BaseHTTPRequestHandler):
         except ValueError:
             month = None
         # A refused form comes back as it was sent.
-        typed, chosen = None, None
-        if self.path == "/own":
+        typed, chosen, budget = None, None, None
+        if self.path == "/budget" and "amount" in fields:
+            budget = (_field(fields, "category"), _field(fields, "amount"))
+        elif self.path == "/own":
             typed = (_field(fields, "ibans"), _field(fields, "names"))
         elif self.path == "/categorise":
             chosen = (_field(fields, "token"), _field(fields, "category"))
         try:
             self._household.apply(_COMMANDS[self.path](fields))
         except InputError as error:
-            self._show(HTTPStatus.BAD_REQUEST, month, str(error), typed, chosen)
+            self._show(HTTPStatus.BAD_REQUEST, month, str(error), typed, chosen, budget)
         except OSError:
             message = "Die Änderung konnte nicht gespeichert werden"
-            self._show(HTTPStatus.INTERNAL_SERVER_ERROR, month, message, typed, chosen)
+            status = HTTPStatus.INTERNAL_SERVER_ERROR
+            self._show(status, month, message, typed, chosen, budget)
         else:
             back = f"/?monat={month.year:04}-{month.month:02}" if month else "/"
             self._answer(HTTPStatus.SEE_OTHER, "", {"Location": back})
@@ -154,13 +183,14 @@ class _Handler(BaseHTTPRequestHandler):
         message: str,
         typed: tuple[str, str] | None = None,
         chosen: tuple[str, str] | None = None,
+        budget: tuple[str, str] | None = None,
     ) -> None:
         try:
             view = self._household.view(month)
         except OSError:
             status = HTTPStatus.INTERNAL_SERVER_ERROR
             view, message = None, "Der Ordner kann nicht gelesen werden"
-        page = render(view, self._today(), message, self._csrf, typed, chosen)
+        page = render(view, self._today(), message, self._csrf, typed, chosen, budget)
         self._answer(status, page)
 
     def send_error(

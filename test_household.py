@@ -10,7 +10,15 @@ from pathlib import Path
 
 from unsergeld.app import Household
 from unsergeld.german import InputError
-from unsergeld.model import INCOME, Categorise, Confirm, Exclude, Month, SetOwn
+from unsergeld.model import (
+    INCOME,
+    Categorise,
+    Confirm,
+    Exclude,
+    Month,
+    SetBudget,
+    SetOwn,
+)
 from unsergeld.store import Store
 
 ING_HEADER = (
@@ -1168,6 +1176,228 @@ class CategoriseTest(CategoryCase):
     def test_a_category_for_a_booking_that_is_gone_is_refused(self):
         with self.assertRaisesRegex(InputError, "Buchung nicht mehr vorhanden"):
             self.household.apply(Categorise("0" * 64, "Wohnen"))
+
+
+class BudgetTest(CategoryCase):
+    def budget(self, category, amount):
+        value = None if amount is None else Decimal(amount)
+        self.household.apply(SetBudget(category, value))
+
+    def category(self, name, month=None):
+        categories = self.household.view(month).categories
+        return next(each for each in categories if each.name == name)
+
+    def state(self, name="Sonstiges", month=None):
+        return self.category(name, month).state
+
+    def test_a_category_warns_from_80_percent_and_is_over_from_100(self):
+        self.budget("Sonstiges", "100")
+        for amount, state in (
+            ("-79,99", "ok"),
+            ("-80,00", "warning"),
+            ("-99,99", "warning"),
+            ("-100,00", "over"),
+            ("-150,00", "over"),
+        ):
+            with self.subTest(amount=amount):
+                self.write("a.csv", ing_row("02.12.2026", amount))
+
+                self.assertEqual(self.state(), state)
+                self.assertEqual(self.category("Sonstiges").budget, Decimal(100))
+
+    def test_money_that_comes_back_lowers_the_state(self):
+        self.write("a.csv", ing_row("02.12.2026", "-100,00", "Kiosk", "Kauf"))
+        self.budget("Freizeit", "100")
+        self.categorise("Kauf", "Freizeit")
+        self.assertEqual(self.state("Freizeit"), "over")
+        for refund, state in (("0,01", "warning"), ("20,01", "ok")):
+            with self.subTest(refund=refund):
+                self.write("b.csv", ing_row("03.12.2026", refund, "Kiosk", "Zurück"))
+
+                self.assertEqual(self.state("Freizeit"), state)
+
+    def test_a_budget_of_nothing_is_over_once_something_is_spent(self):
+        self.budget("Sonstiges", "0")
+        self.assertEqual(self.state(), "ok")
+
+        self.write("a.csv", ing_row("02.12.2026", "-0,01"))
+
+        self.assertEqual(self.state(), "over")
+
+    def test_a_budget_holds_for_earlier_months_and_can_be_taken_away(self):
+        self.write(
+            "a.csv",
+            ing_row("02.10.2026", "-90,00"),
+            ing_row("02.12.2026", "-10,00"),
+        )
+        october = Month(2026, 10)
+        self.budget("Sonstiges", "100")
+
+        self.assertEqual(self.state(month=october), "warning")
+        self.assertEqual(self.state(), "ok")
+        self.budget("Sonstiges", None)
+
+        category = self.category("Sonstiges", october)
+        self.assertEqual((category.budget, category.state), (None, None))
+
+    def test_without_a_budget_there_is_no_warning(self):
+        self.write("a.csv", ing_row("02.12.2026", "-9.000,00"))
+        self.budget("Wohnen", "100")
+
+        category = self.category("Sonstiges")
+
+        self.assertEqual((category.budget, category.state), (None, None))
+
+    def test_budgets_are_kept_in_the_data_file_and_replaced(self):
+        self.budget("Wohnen", "900")
+        self.budget("Freizeit", "50.5")
+        self.budget("Wohnen", "950")
+
+        view = Household(self.folder, Store(self.folder / "unser-geld.json")).view()
+
+        self.assertEqual(
+            dict(view.budgets),
+            {"Wohnen": Decimal(950), "Freizeit": Decimal("50.5")},
+        )
+
+    def test_a_budget_that_cannot_be_is_refused(self):
+        self.budget("Wohnen", "900")
+        before = (self.folder / "unser-geld.json").read_bytes()
+        for command, message in (
+            (SetBudget("Wohnen", Decimal("-0.01")), "nicht negativ"),
+            (SetBudget("Reisen", Decimal(1)), "Keine Kategorie: Reisen"),
+        ):
+            with self.subTest(command=command):
+                with self.assertRaisesRegex(InputError, message):
+                    self.household.apply(command)
+
+                after = (self.folder / "unser-geld.json").read_bytes()
+                self.assertEqual(after, before)
+
+    def test_what_is_left_is_the_budgets_minus_the_spending_they_cover(self):
+        self.write(
+            "a.csv",
+            ing_row("02.12.2026", "-30,00", "Kino", "Karten"),
+            # In a category without a budget, so it takes nothing away.
+            ing_row("03.12.2026", "-7,00", "Kiosk", "Kauf"),
+            ing_row("04.12.2026", "1.000,00", "Erika Muster", "Gehalt"),
+        )
+        self.categorise("Karten", "Freizeit")
+        view = self.household.view()
+        self.assertEqual((view.remaining, view.total_spent), (None, Decimal(37)))
+
+        self.budget("Freizeit", "100")
+        self.budget("Wohnen", "500")
+
+        self.assertEqual(self.household.view().remaining, Decimal(570))
+        self.write("b.csv", ing_row("05.12.2026", "-700,00", "Kino", "Mehr"))
+        self.assertEqual(self.household.view().remaining, Decimal(-130))
+        # Money that comes back to a budgeted category is left again.
+        self.write("c.csv", ing_row("06.12.2026", "200,00", "Kino", "Zurück"))
+        self.categorise("Zurück", "Freizeit")
+        self.assertEqual(self.household.view().remaining, Decimal(70))
+
+    def test_the_days_left_are_those_after_today_in_the_current_month(self):
+        for today, month, days in (
+            (date(2026, 12, 23), None, 8),
+            (date(2026, 12, 31), None, 0),
+            (date(2028, 2, 1), None, 28),
+            (date(2026, 12, 23), Month(2026, 11), None),
+            (date(2026, 12, 23), Month(2025, 12), None),
+            (date(2026, 12, 23), Month(2027, 1), None),
+        ):
+            with self.subTest(today=today, month=month):
+                household = Household(
+                    self.folder,
+                    Store(self.folder / "unser-geld.json"),
+                    today=lambda day=today: day,
+                )
+
+                self.assertEqual(household.view(month).days_left, days)
+
+    def test_today_is_read_once_so_that_midnight_does_not_split_a_view(self):
+        days = iter((date(2026, 12, 31), date(2027, 1, 1)))
+        household = Household(
+            self.folder,
+            Store(self.folder / "unser-geld.json"),
+            today=lambda: next(days),
+        )
+
+        view = household.view()
+
+        self.assertEqual((view.month, view.days_left), (Month(2026, 12), 0))
+
+    def test_a_used_up_budget_of_nothing_stands_first(self):
+        self.budget("Wohnen", "10")
+        self.budget("Freizeit", "0")
+        self.write(
+            "a.csv",
+            ing_row("02.12.2026", "-100,00", "", "Haus"),
+            ing_row("03.12.2026", "-0,01", "", "Kino"),
+        )
+        self.categorise("Haus", "Wohnen")
+        self.categorise("Kino", "Freizeit")
+
+        names = [each.name for each in self.household.view().categories]
+
+        self.assertEqual(names[:2], ["Freizeit", "Wohnen"])
+
+    def test_a_budget_of_minus_nothing_is_kept_without_its_sign(self):
+        self.budget("Wohnen", "-0")
+
+        kept = json.loads((self.folder / "unser-geld.json").read_bytes())
+
+        self.assertEqual(kept["budgets"], {"Wohnen": "0"})
+
+    def test_over_comes_first_then_warning_each_by_percentage(self):
+        # Neither the euros spent nor those above the budget give the same order.
+        for category, budget, spent in (
+            ("Wohnen", "1000", "810"),
+            ("Lebensmittel", "100", "1"),
+            ("Mobilität", "1000", "1100"),
+            ("Freizeit", "10", "9"),
+            ("Sonstiges", "10", "20"),
+        ):
+            self.budget(category, budget)
+            self.write(
+                f"{category}.csv",
+                ing_row("02.12.2026", f"-{spent},00", "", category),
+            )
+            if category != "Sonstiges":
+                self.categorise(category, category)
+        # Before the money that came back, Mobilität stood at 310 percent.
+        self.write(
+            "Mobilität.csv",
+            ing_row("02.12.2026", "-3.100,00", "", "Mobilität"),
+            ing_row("03.12.2026", "2.000,00", "", "Zurück"),
+        )
+        self.categorise("Mobilität", "Mobilität")
+        self.categorise("Zurück", "Mobilität")
+
+        names = [each.name for each in self.household.view().categories]
+
+        self.assertEqual(
+            names,
+            ["Sonstiges", "Mobilität", "Freizeit", "Wohnen", "Lebensmittel"],
+        )
+
+    def test_the_rest_keeps_its_order(self):
+        self.write(
+            "a.csv",
+            ing_row("02.12.2026", "-1,00", "", "Haus"),
+            ing_row("03.12.2026", "-70,00", "", "Bahn"),
+        )
+        self.categorise("Haus", "Lebensmittel")
+        self.categorise("Bahn", "Freizeit")
+        for name in ("Lebensmittel", "Freizeit"):
+            self.budget(name, "100")
+
+        names = [each.name for each in self.household.view().categories]
+
+        self.assertEqual(
+            names,
+            ["Wohnen", "Lebensmittel", "Mobilität", "Freizeit", "Sonstiges"],
+        )
 
 
 if __name__ == "__main__":
