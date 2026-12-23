@@ -1315,6 +1315,18 @@ class BudgetTest(CategoryCase):
 
                 self.assertEqual(household.view(month).days_left, days)
 
+    def test_today_is_read_once_so_that_midnight_does_not_split_a_view(self):
+        days = iter((date(2026, 12, 31), date(2027, 1, 1)))
+        household = Household(
+            self.folder,
+            Store(self.folder / "unser-geld.json"),
+            today=lambda: next(days),
+        )
+
+        view = household.view()
+
+        self.assertEqual((view.month, view.days_left), (Month(2026, 12), 0))
+
     def test_over_comes_first_then_warning_each_by_percentage(self):
         # Neither the euros spent nor those above the budget give the same order.
         for category, budget, spent in (

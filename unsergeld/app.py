@@ -131,14 +131,14 @@ class Household:
     def view(self, month: Month | None = None) -> View:
         """Reads every statement anew; never writes."""
         statements, unread = self._statements()
-        month = month or Month.of(self._today())
+        today = self._today()
+        month = month or Month.of(today)
         try:
             data = self._store.load()
         except InputError as error:
             return View(month, (), (), Decimal(0), (), unread, data_error=str(error))
         entries = [entry for _, entry in _evaluate(statements, data)]
         view = summarise(entries, data.budgets, month, unread)
-        today = self._today()
         days_left = None
         if month == Month.of(today):
             days_left = monthrange(today.year, today.month)[1] - today.day

@@ -557,6 +557,18 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.budgets(), {"Wohnen": "1200.50"})
         self.assertEqual(self.budget_fields(self.page())["Wohnen"], "1.200,50")
 
+    def test_a_budget_form_without_its_amount_takes_nothing_away(self):
+        self.set_budget("Wohnen", "900")
+
+        response, body = self.post(
+            "/budget", {"csrf": self.csrf(), "category": "Wohnen"}
+        )
+
+        self.assertEqual(response.status, 400)
+        self.assertIn("Der Betrag fehlt", body)
+        self.assertEqual(self.budgets(), {"Wohnen": "900"})
+        self.assertEqual(self.budget_fields(body)["Wohnen"], "900,00")
+
     def test_an_empty_budget_takes_it_away(self):
         self.set_budget("Wohnen", "900")
 
@@ -785,6 +797,70 @@ class ServerTest(unittest.TestCase):
         past = self.page("/?monat=2026-11")
         self.assertIn("Im November 2026 gibt es keine Buchungen.", past)
         self.assertNotIn('class="big"', past)
+
+    def unread(self):
+        self.write("kaputt.csv", row("02.12.2026", "x"))
+
+    def assert_no_all_clear(self, page):
+        self.assertIn("Die Summen sind unvollständig.", page)
+        for claim in ("in Ordnung", 'class="hero ok"', 'class="row ok"'):
+            self.assertNotIn(claim, page)
+
+    def test_an_unread_file_takes_the_all_clear_from_the_month(self):
+        self.set_budget("Sonstiges", "100")
+        for day, month, sentence in (
+            ("02.12.2026", "2026-12", "Diesen Monat ist alles in Ordnung."),
+            ("02.11.2026", "2026-11", "In diesem Monat war alles in Ordnung."),
+        ):
+            with self.subTest(month=month):
+                self.write("a.csv", row(day, "-10,00"))
+                self.assertIn(sentence, self.page(f"/?monat={month}"))
+                self.unread()
+
+                page = self.page(f"/?monat={month}")
+
+                self.assert_no_all_clear(page)
+                self.assertNotIn('<p class="state">', page)
+                self.assertEqual(self.rows(page), ["Sonstiges 10 € von 100 €"])
+                self.assertEqual(self.bars(page), ["10"])
+                self.assertEqual(self.hero(page)[1], "90 €")
+                quiet = "Ohne gelesene Buchungen: Wohnen, Lebensmittel"
+                self.assertIn(quiet, page)
+                self.assertNotIn("Ohne Buchungen", page)
+                (self.folder / "kaputt.csv").unlink()
+
+    def test_with_an_unread_file_no_month_is_said_to_have_no_bookings(self):
+        self.unread()
+        current = "In den gelesenen Dateien gibt es im Dezember 2026 keine Buchungen."
+        earlier = "In den gelesenen Dateien gibt es im November 2026 keine Buchungen."
+        for budget in ("", "100"):
+            self.set_budget("Wohnen", budget)
+            for path, sentence in (("/", current), ("/?monat=2026-11", earlier)):
+                with self.subTest(budget=budget, path=path):
+                    page = self.page(path)
+
+                    self.assert_no_all_clear(page)
+                    self.assertIn(sentence, page)
+                    self.assertNotIn("Im Dezember 2026 gibt es", page)
+                    self.assertNotIn("Im November 2026 gibt es", page)
+                    self.assertNotIn("Ohne Buchungen", page)
+
+    def test_an_unread_file_leaves_the_warnings(self):
+        self.set_budget("Sonstiges", "100")
+        self.set_budget("Wohnen", "100")
+        self.unread()
+        for amount, words, sentence in (
+            ("-80,00", "● fast aufgebraucht", "Sonstiges wird knapp."),
+            ("-136,00", "▲ 36 € über Budget", "Sonstiges ist über dem Budget."),
+        ):
+            with self.subTest(amount=amount):
+                self.write("a.csv", row("02.12.2026", amount))
+
+                page = self.page()
+
+                self.assert_no_all_clear(page)
+                self.assertIn(words, self.rows(page)[0])
+                self.assertEqual(self.hero(page)[-1], sentence)
 
     def forms(self, page):
         """Token, chosen and offered categories of each category form."""

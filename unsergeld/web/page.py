@@ -59,14 +59,14 @@ calc((100vw - 56px) / var(--chars) / .56))}
 .row{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 32px;
 align-items:baseline;padding:30px 0}
 /* Where no bar parts two rows, a line does. */
-.row:not(.ok,.warning,.over){border-bottom:1px solid var(--line)}
+.row:not(.ok,.warning,.over,.unknown){border-bottom:1px solid var(--line)}
 .sum{font-size:min(52px,14vw);line-height:1;white-space:nowrap;margin-left:auto}
 .row details{flex-basis:100%;min-width:0}
 .figures{margin-left:auto;text-align:right}
 .of{display:block;color:var(--mute)}
 .bar{flex-basis:100%;height:8px;border-radius:9px;background:var(--soft);
 overflow:hidden}
-.bar i{display:block;height:100%;background:var(--c)}
+.bar i{display:block;height:100%;background:var(--c,var(--mute))}
 summary{cursor:pointer;color:var(--mute)}
 .quiet{color:var(--mute);margin:24px 0 0}
 ul{list-style:none;margin:12px 0 0;padding:0}
@@ -242,7 +242,12 @@ def _bar(spent: Decimal, budget: Decimal, state: str) -> str:
     return f'<div class="bar" aria-hidden="true"><i style="width:{width}%"></i></div>'
 
 
-def _category(category: Category, forms: _Forms) -> str:
+def _judged(state: str, complete: bool) -> str:
+    """What may be said of a state: more bookings can only make "ok" untrue."""
+    return "unknown" if state == "ok" and not complete else state
+
+
+def _category(category: Category, forms: _Forms, complete: bool) -> str:
     bookings = ""
     if category.entries:
         unfolded = " open" if forms.holds_chosen(category.entries) else ""
@@ -255,20 +260,25 @@ def _category(category: Category, forms: _Forms) -> str:
     spent, budget, state = category.spent, category.budget, category.state
     if budget is None or state is None:
         return f'<section class="row">{name}{total}{bookings}</section>'
+    state = _judged(state, complete)
+    words = ""
+    if state != "unknown":
+        words = f'<span class="state">{_state(spent, budget, state)}</span>'
     return (
         f'<section class="row {state}">'
-        f'<div>{name}<span class="state">{_state(spent, budget, state)}</span></div>'
+        f"<div>{name}{words}</div>"
         f'<div class="figures">{total}<span class="of">von '
         f'<span class="amount">{_exact_euros(budget)}</span></span></div>'
         f"{_bar(spent, budget, state)}{bookings}</section>"
     )
 
 
-def _categories(categories: tuple[Category, ...], forms: _Forms) -> str:
+def _categories(categories: tuple[Category, ...], forms: _Forms, complete: bool) -> str:
     shown = [each for each in categories if each.entries or each.budget is not None]
-    rows = "".join(_category(each, forms) for each in shown)
+    rows = "".join(_category(each, forms, complete) for each in shown)
     empty = ", ".join(escape(each.name) for each in categories if each not in shown)
-    quiet = f'<p class="quiet">Ohne Buchungen: {empty}</p>' if empty else ""
+    without = "Ohne Buchungen" if complete else "Ohne gelesene Buchungen"
+    quiet = f'<p class="quiet">{without}: {empty}</p>' if empty else ""
     return f'<div class="categories">{rows}{quiet}</div>'
 
 
@@ -309,7 +319,7 @@ def _left(view: View, remaining: Decimal, past: bool) -> str:
     return f"bleiben {short.get(days, f'für die letzten {days} Tage')}."
 
 
-def _hero(view: View, today: date) -> str:
+def _hero(view: View, today: date, complete: bool) -> str:
     remaining = view.remaining
     if remaining is None:
         so_far = "bisher " if view.month == Month.of(today) else ""
@@ -319,27 +329,33 @@ def _hero(view: View, today: date) -> str:
         )
     past = view.month < Month.of(today)
     state, sentence = _verdict(view, past)
+    state = _judged(state, complete)
+    said = "" if state == "unknown" else f'<p class="state">{sentence}</p>'
     number = _total(remaining)
     if remaining < 0:
         # The words say which way it goes, so the number stands without a sign.
         number = _big(_excess(remaining.copy_abs()))
     return (
         f'<section class="hero {state}">{number}'
-        f"<p>{_left(view, remaining, past)}</p>"
-        f'<p class="state">{sentence}</p></section>'
+        f"<p>{_left(view, remaining, past)}</p>{said}</section>"
     )
 
 
 def _figures(view: View, today: date, forms: _Forms) -> str:
+    # With a file left out, nothing is said that only all bookings would prove.
+    complete = not view.unread_files
+    where = "Im" if complete else "In den gelesenen Dateien gibt es im"
+    month = _name(view.month)
     empty = ""
     if view.month not in view.months:
         # A month that has begun already has budgets to show.
         if view.month != Month.of(today) or view.remaining is None:
-            return f"<h2>Im {_name(view.month)} gibt es keine Buchungen.</h2>"
-        empty = (
-            f'<p class="quiet">Im {_name(view.month)} gibt es noch keine Buchungen.</p>'
-        )
-    return f"{_hero(view, today)}{_categories(view.categories, forms)}{empty}"
+            none = f"{month} gibt es" if complete else month
+            return f"<h2>{where} {none} keine Buchungen.</h2>"
+        none = f"{month} gibt es noch" if complete else month
+        empty = f'<p class="quiet">{where} {none} keine Buchungen.</p>'
+    rows = _categories(view.categories, forms, complete)
+    return f"{_hero(view, today, complete)}{rows}{empty}"
 
 
 def _button(action: str, label: str, token: str, month: Month, csrf: str) -> str:

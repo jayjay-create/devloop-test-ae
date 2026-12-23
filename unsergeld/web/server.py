@@ -46,9 +46,12 @@ def _lines(fields: dict[str, list[str]], name: str) -> tuple[str, ...]:
     return tuple(_field(fields, name).splitlines())
 
 
-def _budget(text: str) -> Decimal | None:
+def _budget(fields: dict[str, list[str]]) -> Decimal | None:
     """The amount as typed; an empty field takes the budget away."""
-    text = text.strip()
+    if "amount" not in fields:
+        # A field that was not sent is not one that was emptied.
+        raise InputError("Der Betrag fehlt")
+    text = _field(fields, "amount").strip()
     if not text:
         return None
     try:
@@ -66,9 +69,7 @@ _COMMANDS: dict[str, Callable[[dict[str, list[str]]], Command]] = {
     "/categorise": lambda fields: Categorise(
         _field(fields, "token"), _field(fields, "category")
     ),
-    "/budget": lambda fields: SetBudget(
-        _field(fields, "category"), _budget(_field(fields, "amount"))
-    ),
+    "/budget": lambda fields: SetBudget(_field(fields, "category"), _budget(fields)),
     "/own": lambda fields: SetOwn(_lines(fields, "ibans"), _lines(fields, "names")),
 }
 
@@ -157,7 +158,7 @@ class _Handler(BaseHTTPRequestHandler):
             month = None
         # A refused form comes back as it was sent.
         typed, chosen, budget = None, None, None
-        if self.path == "/budget":
+        if self.path == "/budget" and "amount" in fields:
             budget = (_field(fields, "category"), _field(fields, "amount"))
         elif self.path == "/own":
             typed = (_field(fields, "ibans"), _field(fields, "names"))
