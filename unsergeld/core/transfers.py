@@ -32,12 +32,22 @@ def classify_transfers(
             paired.add(found[0])
         else:
             tied.update(found)
+    names = {name.strip().casefold() for name in own.names} - {""}
     result = []
     for index, each in enumerate(keyed):
         if index in named or index in paired:
             each = replace(each, transfer=True, doubts=())
-        elif index in tied:
-            each = replace(each, doubts=(*each.doubts, "transfer_tie"))
+        else:
+            doubts = list(each.doubts)
+            if index in tied:
+                doubts.append("transfer_tie")
+            booking = each.booking
+            if (
+                booking.counter_iban is None
+                and booking.counterparty.casefold() in names
+            ):
+                doubts.append("own_name")
+            each = replace(each, doubts=tuple(doubts))
         result.append(each)
     return tuple(result)
 

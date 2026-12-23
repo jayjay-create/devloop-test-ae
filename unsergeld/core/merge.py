@@ -3,6 +3,7 @@
 import hashlib
 import json
 from collections.abc import Iterable
+from dataclasses import replace
 
 from unsergeld.core.iban import normalise_iban
 from unsergeld.model import Booking, BookingKey, Keyed, Statement
@@ -27,7 +28,7 @@ def merge(statements: Iterable[Statement]) -> tuple[Keyed, ...]:
                 elif rows[n][1] is None:
                     # One export names the account and an overlapping one does not.
                     rows[n] = (booking, account)
-    return tuple(
+    merged = tuple(
         Keyed(
             BookingKey(b.booked, b.value, b.amount, b.counterparty, b.purpose, n),
             b,
@@ -36,6 +37,20 @@ def merge(statements: Iterable[Statement]) -> tuple[Keyed, ...]:
         for rows in held.values()
         for n, (b, account) in enumerate(rows, 1)
     )
+    purposes: dict[tuple, set[str]] = {}
+    for each in merged:
+        purposes.setdefault(_alike(each.key), set()).add(each.key.purpose)
+    return tuple(
+        replace(each, doubts=("similar",))
+        if len(purposes[_alike(each.key)]) > 1
+        else each
+        for each in merged
+    )
+
+
+def _alike(key: BookingKey) -> tuple:
+    """What two bookings share that may be one booking worded twice."""
+    return key.booked, key.amount, key.counterparty
 
 
 def token(key: BookingKey) -> str:

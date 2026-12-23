@@ -95,7 +95,21 @@ class SetOwn:
     names: tuple[str, ...]
 
 
-Command = SetOwn
+@dataclass(frozen=True)
+class Confirm:
+    """This booking counts as shown."""
+
+    token: str
+
+
+@dataclass(frozen=True)
+class Exclude:
+    """It does not count: really a transfer or a duplicate."""
+
+    token: str
+
+
+Command = Confirm | Exclude | SetOwn
 
 
 @dataclass(frozen=True)

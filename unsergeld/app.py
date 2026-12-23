@@ -1,5 +1,6 @@
 """The statements of one folder as the page shows them."""
 
+import re
 import threading
 from collections.abc import Callable, Sequence
 from dataclasses import replace
@@ -9,13 +10,27 @@ from pathlib import Path
 
 from unsergeld.banks import BANKS, Bank
 from unsergeld.core.iban import normalise_iban
-from unsergeld.core.merge import merge
+from unsergeld.core.merge import merge, token
 from unsergeld.core.rules import categorise
 from unsergeld.core.summary import summarise
 from unsergeld.core.transfers import classify_transfers
 from unsergeld.german import InputError
-from unsergeld.model import Command, Month, Own, Statement, UnreadFile, View
+from unsergeld.model import (
+    Command,
+    Confirm,
+    Data,
+    Decision,
+    Exclude,
+    Month,
+    Own,
+    SetOwn,
+    Statement,
+    UnreadFile,
+    View,
+)
 from unsergeld.store import Store
+
+_IBAN = re.compile(r"[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}")
 
 
 def _accounts(statements: Sequence[Statement]) -> set[str]:
@@ -24,6 +39,20 @@ def _accounts(statements: Sequence[Statement]) -> set[str]:
         for each in statements
         if each.account_iban is not None
     }
+
+
+def _own(ibans: tuple[str, ...], names: tuple[str, ...]) -> Own:
+    """As typed into a form: empty lines and repeats are dropped."""
+    checked = []
+    for text in ibans:
+        iban = normalise_iban(text)
+        if iban and not _IBAN.fullmatch(iban):
+            raise InputError(f"Keine IBAN: {text.strip()}")
+        checked.append(iban)
+    return Own(
+        tuple(dict.fromkeys(filter(None, checked))),
+        tuple(dict.fromkeys(filter(None, (name.strip() for name in names)))),
+    )
 
 
 class Household:
@@ -42,6 +71,45 @@ class Household:
 
     def view(self, month: Month | None = None) -> View:
         """Reads every statement anew; never writes."""
+        statements, unread = self._statements()
+        month = month or Month.of(self._today())
+        try:
+            data = self._store.load()
+        except InputError as error:
+            return View(month, (), (), Decimal(0), (), unread, data_error=str(error))
+        keyed = classify_transfers(merge(statements), data.own, _accounts(statements))
+        entries = categorise(keyed, data.rules, data.decisions)
+        view = summarise(entries, month, unread)
+        return replace(view, own_ibans=data.own.ibans, own_names=data.own.names)
+
+    def apply(self, command: Command) -> None:
+        """Raises InputError with a German message."""
+        # One after another, so that no change gets lost between load and save.
+        with self._lock:
+            data = self._store.load()
+            match command:
+                case Confirm(token):
+                    data = self._decide(data, token, counts=True)
+                case Exclude(token):
+                    data = self._decide(data, token, counts=False)
+                case SetOwn(ibans, names):
+                    data = replace(data, own=_own(ibans, names))
+            self._store.save(data)
+
+    def _decide(self, data: Data, wanted: str, counts: bool) -> Data:
+        statements, _ = self._statements()
+        for each in merge(statements):
+            if token(each.key) == wanted:
+                break
+        else:
+            raise InputError("Buchung nicht mehr vorhanden")
+        decisions = {said.booking: said for said in data.decisions}
+        before = decisions.get(each.key)
+        category = None if before is None else before.category
+        decisions[each.key] = Decision(each.key, counts, category)
+        return replace(data, decisions=tuple(decisions.values()))
+
+    def _statements(self) -> tuple[list[Statement], tuple[UnreadFile, ...]]:
         statements = []
         unread = []
         for path in sorted(self._folder.iterdir()):
@@ -55,27 +123,7 @@ class Household:
                 unread.append(UnreadFile(path.name, "Datei kann nicht geöffnet werden"))
             except InputError as error:
                 unread.append(UnreadFile(path.name, str(error)))
-        month = month or Month.of(self._today())
-        try:
-            data = self._store.load()
-        except InputError as error:
-            return View(
-                month, (), (), Decimal(0), (), tuple(unread), data_error=str(error)
-            )
-        keyed = classify_transfers(merge(statements), data.own, _accounts(statements))
-        entries = categorise(keyed, data.rules, data.decisions)
-        view = summarise(entries, month, tuple(unread))
-        return replace(view, own_ibans=data.own.ibans, own_names=data.own.names)
-
-    def apply(self, command: Command) -> None:
-        """Raises InputError with a German message."""
-        # One after another, so that no change gets lost between load and save.
-        with self._lock:
-            data = self._store.load()
-            own = Own(
-                tuple(normalise_iban(iban) for iban in command.ibans), command.names
-            )
-            self._store.save(replace(data, own=own))
+        return statements, tuple(unread)
 
     def _read(self, path: Path) -> Statement:
         data = path.read_bytes()

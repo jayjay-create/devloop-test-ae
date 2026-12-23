@@ -8,7 +8,7 @@ from pathlib import Path
 
 from unsergeld.app import Household
 from unsergeld.german import InputError
-from unsergeld.model import Month, SetOwn
+from unsergeld.model import Confirm, Exclude, Month, SetOwn
 from unsergeld.store import Store
 
 ING_HEADER = (
@@ -32,10 +32,11 @@ class HouseholdCase(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.folder = Path(temporary.name)
+        self.today = lambda: date(2026, 12, 23)
         self.household = Household(
             self.folder,
             Store(self.folder / "unser-geld.json"),
-            today=lambda: date(2026, 12, 23),
+            today=self.today,
         )
 
     def write(self, name, *rows):
@@ -485,6 +486,186 @@ class TransferTest(AccountsCase):
 
                 self.assertEqual(counted(self.household.view()), [])
                 (self.folder / name).unlink()
+
+
+class DoubtTest(AccountsCase):
+    def token(self, purpose):
+        view = self.household.view(Month(2026, 12))
+        entries = [e for category in view.categories for e in category.entries]
+        entries += [*view.income, *view.not_counted, *view.to_confirm]
+        return next(e.token for e in entries if e.booking.purpose == purpose)
+
+    def doubtful(self):
+        return [
+            (e.booking.purpose, *e.doubts) for e in self.household.view().to_confirm
+        ]
+
+    def test_another_purpose_on_an_equal_booking_is_doubtful(self):
+        first = ing_row("01.12.2026", "-1,00", purpose="eins")
+        second = ing_row("01.12.2026", "-1,00", purpose="zwei")
+        for files in (([first, second],), ([first], [second])):
+            with self.subTest(files=len(files)):
+                for name, rows in zip(("a.csv", "b.csv"), files, strict=False):
+                    self.write(name, *rows)
+
+                self.assertEqual(
+                    sorted(self.doubtful()),
+                    [("eins", "similar"), ("zwei", "similar")],
+                )
+                self.assertEqual(self.spent(), 2)
+
+    def test_bookings_that_differ_in_more_than_the_purpose_are_not_similar(self):
+        row = ing_row("02.12.2026", "-1,00", purpose="eins")
+        for field, other in (
+            ("day", ing_row("03.12.2026", "-1,00", purpose="zwei")),
+            ("amount", ing_row("02.12.2026", "-2,00", purpose="zwei")),
+            ("sign", ing_row("02.12.2026", "1,00", purpose="zwei")),
+            (
+                "counterparty",
+                ing_row("02.12.2026", "-1,00", "Anderer Laden", "zwei"),
+            ),
+        ):
+            with self.subTest(field=field):
+                self.write("a.csv", row, other)
+
+                self.assertEqual(self.doubtful(), [])
+
+    def test_two_equal_rows_are_not_doubtful(self):
+        row = ing_row("02.12.2026", "-1,00")
+        self.write("a.csv", row, row)
+
+        self.assertEqual(self.doubtful(), [])
+
+    def test_an_own_name_without_counter_iban_is_doubtful(self):
+        self.own(names=("erika MUSTER", "Alex Muster"))
+        self.write("ing.csv", ing_row("01.12.2026", "-1,00", "Erika Muster", "ing"))
+        self.dkb(
+            "dkb.csv",
+            dkb_row("02.12.26", "-2", "", "ALEX muster", "ohne IBAN"),
+            dkb_row("03.12.26", "-4", OTHER, "Alex Muster", "fremde IBAN"),
+            dkb_row("04.12.26", "-8", ING, "Alex Muster", "eigene IBAN"),
+            dkb_row("05.12.26", "-16", "", "Alex Musterfrau", "anderer Name"),
+        )
+
+        self.assertEqual(
+            self.doubtful(), [("ohne IBAN", "own_name"), ("ing", "own_name")]
+        )
+        self.assertEqual(self.spent(), 23)
+
+    def test_open_doubts_of_all_months_wait(self):
+        self.own(names=("Erika Muster",))
+        self.write("a.csv", ing_row("01.11.2026", "-1,00", "Erika Muster", "alt"))
+
+        self.assertEqual(self.doubtful(), [("alt", "own_name")])
+
+    def overlapping(self):
+        self.own(names=("Erika Muster",))
+        rows = (
+            ing_row("02.12.2026", "-1,00", "Erika Muster", "eins"),
+            ing_row("03.12.2026", "-2,00", "Erika Muster", "zwei"),
+        )
+        self.write("a.csv", *rows)
+        return rows
+
+    def test_a_confirmation_survives_rereading_and_an_overlapping_export(self):
+        rows = self.overlapping()
+
+        self.household.apply(Confirm(self.token("eins")))
+        self.write("b.csv", *rows)
+        self.household = Household(
+            self.folder, Store(self.folder / "unser-geld.json"), today=self.today
+        )
+
+        self.assertEqual(self.doubtful(), [("zwei", "own_name")])
+        self.assertEqual(self.spent(), 3)
+
+    def test_an_exclusion_survives_rereading_and_an_overlapping_export(self):
+        rows = self.overlapping()
+
+        self.household.apply(Exclude(self.token("eins")))
+        (self.folder / "a.csv").unlink()
+        # The other export words the amount differently.
+        self.write("b.csv", rows[0].replace("-1,00", "-1"), rows[1])
+
+        view = self.household.view()
+        self.assertEqual(view.total_spent, 2)
+        self.assertEqual(self.doubtful(), [("zwei", "own_name")])
+        self.assertEqual(
+            [(e.booking.purpose, e.kind) for e in view.not_counted],
+            [("eins", "excluded")],
+        )
+
+    def test_a_confirmation_takes_an_exclusion_back(self):
+        self.overlapping()
+        self.household.apply(Exclude(self.token("eins")))
+
+        self.household.apply(Confirm(self.token("eins")))
+
+        self.assertEqual(self.spent(), 3)
+        self.assertEqual(self.household.view().not_counted, ())
+
+    def test_a_confirmation_overrides_transfer_detection(self):
+        self.own()
+        self.dkb("dkb.csv", dkb_row("10.12.26", "-100", ING))
+        self.assertEqual(self.spent(), 0)
+
+        self.household.apply(Confirm(self.token("Umbuchung")))
+
+        self.assertEqual(self.spent(), 100)
+        self.assertEqual(self.household.view().not_counted, ())
+
+    def test_a_decision_holds_for_one_of_two_equal_rows(self):
+        row = ing_row("02.12.2026", "-1,00")
+        self.write("a.csv", row, row)
+
+        self.household.apply(Exclude(self.token("Einkauf")))
+
+        self.assertEqual(self.spent(), 1)
+
+    def test_a_token_that_matches_nothing_is_refused(self):
+        self.overlapping()
+        token = self.token("eins")
+        (self.folder / "a.csv").unlink()
+        before = (self.folder / "unser-geld.json").read_bytes()
+
+        for command in (Confirm(token), Exclude("")):
+            with self.assertRaisesRegex(InputError, "Buchung nicht mehr vorhanden"):
+                self.household.apply(command)
+
+        self.assertEqual((self.folder / "unser-geld.json").read_bytes(), before)
+
+    def test_a_decision_keeps_what_else_the_file_holds(self):
+        self.overlapping()
+        path = self.folder / "unser-geld.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["rules"] = [{"type": "word", "match": "Laden", "category": "Wohnen"}]
+        data["budgets"] = {"Wohnen": "900.00"}
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+        self.household.apply(Confirm(self.token("eins")))
+        self.household.apply(Exclude(self.token("eins")))
+        self.own((ING,), ("Erika Muster",))
+
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            (saved["rules"], saved["budgets"]), (data["rules"], data["budgets"])
+        )
+        self.assertEqual(len(saved["decisions"]), 1)
+        self.assertIs(saved["decisions"][0]["counts"], False)
+
+    def test_own_ibans_and_names_are_tidied(self):
+        self.own((" de00 0000 0000 0000 0000 00 ", "", ING), (" Erika ", " ", "Erika"))
+
+        view = self.household.view()
+
+        self.assertEqual((view.own_ibans, view.own_names), ((ING,), ("Erika",)))
+
+    def test_something_that_is_no_iban_is_refused(self):
+        for text in ("Erika Muster", "DE00", "DE00 0000 0000 0000 0000 0!"):
+            with self.subTest(text=text), self.assertRaisesRegex(InputError, "IBAN"):
+                self.own((ING, text))
+
+        self.assertEqual(self.household.view().own_ibans, ())
 
 
 def damaged(good):
