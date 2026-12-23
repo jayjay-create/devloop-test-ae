@@ -1,5 +1,7 @@
 import copy
 import json
+import os
+import stat
 import tempfile
 import unittest
 from datetime import date
@@ -270,10 +272,42 @@ class HouseholdTest(HouseholdCase):
                     self.household.apply(SetOwn((), ("Alex Muster",)))
                 self.assertEqual(path.read_bytes(), content)
 
-    def test_a_data_file_that_cannot_be_opened_counts_as_damaged(self):
-        (self.folder / "unser-geld.json").mkdir()
+    def test_a_data_file_that_may_not_be_read_is_not_called_damaged(self):
+        self.write("a.csv", ing_row("01.12.2026", "-1,00"))
+        self.household.apply(SetOwn((), ("Erika Muster",)))
+        path = self.folder / "unser-geld.json"
+        before = path.read_bytes()
+        path.chmod(0)
+        self.addCleanup(path.chmod, 0o600)
 
-        self.assertIn("beschädigt", self.household.view().data_error)
+        view = self.household.view()
+
+        self.assertIn("unser-geld.json kann nicht gelesen werden", view.data_error)
+        self.assertNotIn("beschädigt", view.data_error)
+        self.assertEqual((view.months, view.total_spent), ((), 0))
+        with self.assertRaisesRegex(InputError, "kann nicht gelesen werden"):
+            self.household.apply(SetOwn((), ()))
+        path.chmod(0o600)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_a_rewritten_data_file_keeps_its_mode(self):
+        path = self.folder / "unser-geld.json"
+        self.household.apply(SetOwn((), ()))
+        for mode in (0o660, 0o604):
+            with self.subTest(mode=oct(mode)):
+                path.chmod(mode)
+
+                self.household.apply(SetOwn((), ("Erika Muster",)))
+
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), mode)
+
+    def test_a_new_data_file_has_the_mode_the_umask_gives(self):
+        self.addCleanup(os.umask, os.umask(0o027))
+
+        self.household.apply(SetOwn((), ()))
+
+        path = self.folder / "unser-geld.json"
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o640)
 
 
 # Invented: the current account at ING, one at DKB and a second one at ING.
@@ -350,6 +384,21 @@ class TransferTest(AccountsCase):
                 self.assertEqual(
                     named(view.not_counted), sorted([(10, 100), (day, -100)])
                 )
+
+    def test_the_three_days_lie_between_the_booking_dates(self):
+        self.own()
+        for value, day, left in (
+            ("20.12.2026", 12, []),
+            ("10.12.2026", 14, [(14, -100)]),
+        ):
+            with self.subTest(day=day):
+                self.dkb("dkb.csv", dkb_row("10.12.26", "100", ING))
+                self.ing(
+                    "ing.csv",
+                    ing_row(f"{day}.12.2026", "-100,00", value=value),
+                )
+
+                self.assertEqual(counted(self.household.view()), left)
 
     def test_a_booking_four_days_apart_counts(self):
         self.own()
@@ -529,6 +578,31 @@ class DoubtTest(AccountsCase):
                 self.write("a.csv", row, other)
 
                 self.assertEqual(self.doubtful(), [])
+
+    def test_similar_bookings_share_the_booking_date_and_not_the_value_date(self):
+        first = ing_row("02.12.2026", "-1,00", purpose="eins")
+        second = ing_row("02.12.2026", "-1,00", purpose="zwei", value="04.12.2026")
+        self.write("a.csv", first, second)
+
+        self.assertEqual(
+            sorted(self.doubtful()), [("eins", "similar"), ("zwei", "similar")]
+        )
+
+    def test_an_excluded_booking_makes_no_other_similar(self):
+        rows = [
+            ing_row("02.12.2026", "-1,00", purpose=purpose)
+            for purpose in ("eins", "zwei", "drei")
+        ]
+        self.write("a.csv", *rows)
+
+        self.household.apply(Exclude(self.token("eins")))
+
+        self.assertEqual(
+            sorted(self.doubtful()), [("drei", "similar"), ("zwei", "similar")]
+        )
+        self.household.apply(Exclude(self.token("zwei")))
+        self.assertEqual(self.doubtful(), [])
+        self.assertEqual(self.spent(), 1)
 
     def test_two_equal_rows_are_not_doubtful(self):
         row = ing_row("02.12.2026", "-1,00")

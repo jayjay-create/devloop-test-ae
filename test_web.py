@@ -346,6 +346,46 @@ class ServerTest(unittest.TestCase):
         self.assertIn('<div class="big">17 €</div>', page)
         self.assertNotIn("Nicht gezählt", page)
 
+    def test_a_refused_form_comes_back_with_everything_typed(self):
+        ibans = "DE00 0000 0000 0000 0000 00\r\nDE11 1111"
+        names = "Erika Muster\r\n</textarea><b>"
+        form = {"csrf": self.csrf(), "ibans": ibans, "names": names}
+
+        response, body = self.post("/own", form)
+
+        self.assertEqual(response.status, 400)
+        self.assertIn("Keine IBAN: DE11 1111", body)
+        self.assertIn('<details class="more" open><summary>Einstellungen', body)
+        self.assertIn(f">\n{ibans}</textarea>", body)
+        self.assertIn(">\nErika Muster\r\n&lt;/textarea&gt;&lt;b&gt;</textarea>", body)
+        self.assertNotIn(" open>", self.page())
+
+    def test_every_text_of_a_statement_on_a_card_and_left_out_is_escaped(self):
+        name = "<b name>"
+        self.write(
+            "a.csv",
+            row("02.12.2026", "-1,00", name, "<i eins>"),
+            row("03.12.2026", "-2,00", name, "<i zwei>"),
+        )
+        csrf = self.csrf()
+        self.post("/own", {"csrf": csrf, "names": name})
+        self.post("/exclude", {"csrf": csrf, "token": self.card_token()})
+
+        page = self.page()
+
+        card = page[page.index('<article class="ask">') :].partition("</article>")[0]
+        left = page[page.index("Nicht gezählt (1)") :].partition("</ul>")[0]
+        for place, part, purpose in (
+            ("card", card, "&lt;i eins&gt;"),
+            ("not counted", left, "&lt;i zwei&gt;"),
+        ):
+            with self.subTest(place=place, text="counterparty"):
+                self.assertIn("&lt;b name&gt;", part)
+                self.assertNotIn(name, part)
+            with self.subTest(place=place, text="purpose"):
+                self.assertIn(purpose, part)
+                self.assertNotIn("<i ", part)
+
     def test_the_settings_show_what_is_stored(self):
         names = "Erika Muster\r\n</textarea><b>"
         response, _ = self.post(
@@ -461,7 +501,7 @@ class ServerTest(unittest.TestCase):
             self.assertNotIn(part, page)
         response, body = self.post("/own", {"csrf": csrf, "names": "Erika"})
         self.assertEqual(response.status, 400)
-        self.assertIn("unser-geld.json ist beschädigt", body)
+        self.assertEqual(body.count("unser-geld.json ist beschädigt"), 1)
         self.assertEqual(self.data(), b"{")
 
     def test_a_change_that_cannot_be_saved_is_reported(self):

@@ -21,10 +21,14 @@ PROJECT = Path(__file__).parent.parent
 LARGE = (
     "Buchung;Wertstellungsdatum;Auftraggeber/Empfänger;Buchungstext;"
     "Verwendungszweck;Betrag;Währung\r\n"
-    "02.12.2026;02.12.2026;Beispielbank;Lastschrift;Kauf;-9.997.459,00;EUR\r\n"
+    "02.12.2026;02.12.2026;Beispielbank;Lastschrift;Kauf;-9.997.456,00;EUR\r\n"
     # A purpose without blanks that is longer than a line has to break inside.
     f"02.12.2026;02.12.2026;Beispielshop;Lastschrift;{'X' * 60};-85,00;EUR\r\n"
     "02.12.2026;02.12.2026;Haftpflichtversicherung AG;Lastschrift;Beitrag;-1.234,50;EUR\r\n"
+    # Words that are wider than a card with its full padding leaves them.
+    "04.12.2026;04.12.2026;Wohnungsbaugenossenschaft;Lastschrift;Miete;-1,00;EUR\r\n"
+    "04.12.2026;04.12.2026;Rechtsschutzversicherung;Lastschrift;Beitrag;-1,00;EUR\r\n"
+    "04.12.2026;04.12.2026;Lebensversicherungsverein;Lastschrift;Beitrag;-1,00;EUR\r\n"
     "03.12.2026;03.12.2026;Erika Muster;Gutschrift;Erlös;9.998.995,30;EUR\r\n"
 )
 
@@ -129,7 +133,12 @@ class PageTest(unittest.TestCase):
                     "decisions": [],
                     "own": {
                         "ibans": ["DE00000000000000000000"],
-                        "names": ["Haftpflichtversicherung AG"],
+                        "names": [
+                            "Haftpflichtversicherung AG",
+                            "Wohnungsbaugenossenschaft",
+                            "Rechtsschutzversicherung",
+                            "Lebensversicherungsverein",
+                        ],
                     },
                 }
             ),
@@ -148,7 +157,7 @@ class PageTest(unittest.TestCase):
                         for summary in page.locator("summary").all():
                             summary.click()
 
-                        expect(page.locator(".ask")).to_have_count(3)
+                        expect(page.locator(".ask")).to_have_count(6)
                         not_counted = 2 if month == "2026-12" else 0
                         expect(page.locator("li form")).to_have_count(not_counted)
                         self.assertEqual(page.evaluate(BROKEN), [])

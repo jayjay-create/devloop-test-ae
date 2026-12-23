@@ -3,14 +3,20 @@
 import hashlib
 import json
 from collections.abc import Iterable
+from collections.abc import Set as AbstractSet
 from dataclasses import replace
 
 from unsergeld.core.iban import normalise_iban
 from unsergeld.model import Booking, BookingKey, Keyed, Statement
 
 
-def merge(statements: Iterable[Statement]) -> tuple[Keyed, ...]:
-    """Equal rows count as often as the one file that holds most of them says."""
+def merge(
+    statements: Iterable[Statement], left_out: AbstractSet[BookingKey] = frozenset()
+) -> tuple[Keyed, ...]:
+    """Equal rows count as often as the one file that holds most of them says.
+
+    Marks "similar" doubts; a booking left out makes no other one doubtful.
+    """
     held: dict[tuple, list[tuple[Booking, str | None]]] = {}
     for statement in statements:
         account = statement.account_iban
@@ -39,10 +45,11 @@ def merge(statements: Iterable[Statement]) -> tuple[Keyed, ...]:
     )
     purposes: dict[tuple, set[str]] = {}
     for each in merged:
-        purposes.setdefault(_alike(each.key), set()).add(each.key.purpose)
+        if each.key not in left_out:
+            purposes.setdefault(_alike(each.key), set()).add(each.key.purpose)
     return tuple(
         replace(each, doubts=("similar",))
-        if len(purposes[_alike(each.key)]) > 1
+        if len(purposes.get(_alike(each.key), ())) > 1
         else each
         for each in merged
     )

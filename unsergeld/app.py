@@ -77,7 +77,9 @@ class Household:
             data = self._store.load()
         except InputError as error:
             return View(month, (), (), Decimal(0), (), unread, data_error=str(error))
-        keyed = classify_transfers(merge(statements), data.own, _accounts(statements))
+        left_out = {said.booking for said in data.decisions if said.counts is False}
+        merged = merge(statements, left_out)
+        keyed = classify_transfers(merged, data.own, _accounts(statements))
         entries = categorise(keyed, data.rules, data.decisions)
         view = summarise(entries, month, unread)
         return replace(view, own_ibans=data.own.ibans, own_names=data.own.names)

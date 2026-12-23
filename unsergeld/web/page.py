@@ -78,6 +78,8 @@ padding:24px 28px;margin-bottom:14px}
 .amount{white-space:nowrap}
 .why{display:block;color:var(--mute)}
 .answers{display:flex;flex-wrap:wrap;gap:8px}
+/* On a phone the card takes more of the width, so that long words stay whole. */
+@media (max-width:420px){.ask{margin-inline:-16px;padding:20px 12px}}
 button{font:inherit;color:inherit;background:var(--soft);border:1px solid var(--line);
 border-radius:999px;padding:7px 18px;cursor:pointer}
 .ask button{background:var(--bg)}
@@ -238,8 +240,11 @@ def _asks(view: View, today: date, csrf: str) -> str:
     return f'<section class="asks"><h2>Bitte kurz bestätigen</h2>{cards}</section>'
 
 
-def _fold(summary: str, content: str) -> str:
-    return f'<details class="more"><summary>{summary}</summary>{content}</details>'
+def _fold(summary: str, content: str, unfolded: bool = False) -> str:
+    state = " open" if unfolded else ""
+    return (
+        f'<details class="more"{state}><summary>{summary}</summary>{content}</details>'
+    )
 
 
 def _income(view: View) -> str:
@@ -264,20 +269,22 @@ def _not_counted(view: View, csrf: str) -> str:
     return _fold(f"Nicht gezählt ({len(view.not_counted)})", f"<ul>{items}</ul>")
 
 
-def _area(name: str, label: str, lines: tuple[str, ...]) -> str:
+def _area(name: str, label: str, content: str) -> str:
     # A browser drops one line break right behind the opening tag.
-    text = escape("\n".join(lines))
+    text = escape(content)
     return f'<label>{label}<textarea name="{name}" rows="3">\n{text}</textarea></label>'
 
 
-def _settings(view: View, csrf: str) -> str:
+def _settings(view: View, csrf: str, typed: tuple[str, str] | None) -> str:
+    stored = ("\n".join(view.own_ibans), "\n".join(view.own_names))
+    ibans, names = typed or stored
     form = (
         f'<form method="post" action="/own">{_hidden(csrf, view.month)}'
-        f"{_area('ibans', 'Eigene IBANs, eine je Zeile', view.own_ibans)}"
-        f"{_area('names', 'Eigene Namen, einer je Zeile', view.own_names)}"
+        f"{_area('ibans', 'Eigene IBANs, eine je Zeile', ibans)}"
+        f"{_area('names', 'Eigene Namen, einer je Zeile', names)}"
         "<button>Speichern</button></form>"
     )
-    return _fold("Einstellungen", form)
+    return _fold("Einstellungen", form, unfolded=typed is not None)
 
 
 def _unread(view: View) -> str:
@@ -297,11 +304,23 @@ def _notice(message: str) -> str:
     return f'<div class="notice"><b>{escape(message)}</b></div>' if message else ""
 
 
-def render(view: View | None, today: date, message: str = "", csrf: str = "") -> str:
-    """Without a view the page holds the message only."""
+def render(
+    view: View | None,
+    today: date,
+    message: str = "",
+    csrf: str = "",
+    typed: tuple[str, str] | None = None,
+) -> str:
+    """Without a view the page holds the message only.
+
+    typed: what a refused settings form held, shown in place of what is stored.
+    """
     choice = body = ""
     if view is not None and view.data_error:
         body = _notice(view.data_error) + _unread(view)
+        # A refused change of such a file says the same as the file itself.
+        if message == view.data_error:
+            message = ""
     elif view is not None:
         choice = _month_choice(view, today)
         body = (
@@ -310,7 +329,7 @@ def render(view: View | None, today: date, message: str = "", csrf: str = "") ->
             + _asks(view, today, csrf)
             + _income(view)
             + _not_counted(view, csrf)
-            + _settings(view, csrf)
+            + _settings(view, csrf, typed)
         )
     return (
         '<!doctype html>\n<html lang="de">\n<head>\n<meta charset="utf-8">\n'

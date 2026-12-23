@@ -127,24 +127,34 @@ class _Handler(BaseHTTPRequestHandler):
             month = _month(body)
         except ValueError:
             month = None
+        # A refused form comes back as it was sent.
+        typed = None
+        if self.path == "/own":
+            typed = (_field(fields, "ibans"), _field(fields, "names"))
         try:
             self._household.apply(_COMMANDS[self.path](fields))
         except InputError as error:
-            self._show(HTTPStatus.BAD_REQUEST, month, str(error))
+            self._show(HTTPStatus.BAD_REQUEST, month, str(error), typed)
         except OSError:
             message = "Die Änderung konnte nicht gespeichert werden"
-            self._show(HTTPStatus.INTERNAL_SERVER_ERROR, month, message)
+            self._show(HTTPStatus.INTERNAL_SERVER_ERROR, month, message, typed)
         else:
             back = f"/?monat={month.year:04}-{month.month:02}" if month else "/"
             self._answer(HTTPStatus.SEE_OTHER, "", {"Location": back})
 
-    def _show(self, status: int, month: Month | None, message: str) -> None:
+    def _show(
+        self,
+        status: int,
+        month: Month | None,
+        message: str,
+        typed: tuple[str, str] | None = None,
+    ) -> None:
         try:
             view = self._household.view(month)
         except OSError:
             status = HTTPStatus.INTERNAL_SERVER_ERROR
             view, message = None, "Der Ordner kann nicht gelesen werden"
-        self._answer(status, render(view, self._today(), message, self._csrf))
+        self._answer(status, render(view, self._today(), message, self._csrf, typed))
 
     def send_error(
         self, code: int, message: str | None = None, explain: str | None = None
