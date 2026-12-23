@@ -427,9 +427,14 @@ class ServerTest(unittest.TestCase):
 
     def assert_refused(self, status, fields, **request):
         self.doubtful()
-        for path in ("/confirm", "/exclude", "/own"):
+        for path in ("/confirm", "/exclude", "/categorise", "/own"):
             with self.subTest(path=path, **request):
-                form = {"token": self.card_token(), "names": "Fremd", **fields}
+                form = {
+                    "token": self.card_token(),
+                    "category": "Freizeit",
+                    "names": "Fremd",
+                    **fields,
+                }
 
                 response, body = self.post(path, form, **request)
 
@@ -513,6 +518,104 @@ class ServerTest(unittest.TestCase):
 
         self.assertEqual(response.status, 500)
         self.assertIn("Die Änderung konnte nicht gespeichert werden", body)
+
+    def forms(self, page):
+        """Token, chosen and offered categories of each category form."""
+        found = re.findall(
+            r'action="/categorise">.*?name="token" value="([0-9a-f]{64})">'
+            r"<select [^>]*>(.*?)</select>",
+            page,
+        )
+        return [
+            (
+                token,
+                re.findall(r'<option value="([^"]*)" selected>', options),
+                re.findall(r'<option value="([^"]*)"', options),
+            )
+            for token, options in found
+        ]
+
+    def test_a_category_is_changed_in_the_booking_list(self):
+        self.write("a.csv", row("02.12.2026", "-5,00", "Kino", "Karten"))
+        categories = ["Wohnen", "Lebensmittel", "Mobilität", "Freizeit", "Sonstiges"]
+        [(token, chosen, offered)] = self.forms(self.page())
+        self.assertEqual((chosen, offered), (["Sonstiges"], categories))
+        form = {"csrf": self.csrf(), "token": token, "monat": "2026-12"}
+
+        response, _ = self.post("/categorise", {**form, "category": "Freizeit"})
+
+        self.assertEqual(response.status, 303)
+        self.assertEqual(response.headers["Location"], "/?monat=2026-12")
+        page = self.page()
+        self.assertIn('<h3>Freizeit</h3><span class="sum">5 €</span>', page)
+        self.assertNotIn("<h3>Sonstiges</h3>", page)
+        self.assertEqual(self.forms(page), [(token, ["Freizeit"], categories)])
+
+    def test_incoming_money_is_assigned_and_shown_as_a_refund(self):
+        self.write("a.csv", row("02.12.2026", "4,00", "Erika Muster", "Anteil"))
+        [(token, chosen, offered)] = self.forms(self.page())
+        self.assertEqual((chosen, offered[0], len(offered)), ([""], "", 6))
+
+        self.post(
+            "/categorise",
+            {"csrf": self.csrf(), "token": token, "category": "Freizeit"},
+        )
+
+        page = self.page()
+        row_of = page[page.index("<h3>Freizeit</h3>") :].partition("</section>")[0]
+        self.assertIn("-4 €", row_of)
+        self.assertIn("02.12. Anteil · Erstattung", row_of)
+        self.assertIn("<span>-4,00 €</span>", row_of)
+        self.assertNotIn("Einnahmen", page)
+
+    def test_a_category_that_cannot_be_saved_stays_chosen(self):
+        self.write(
+            "a.csv",
+            row("02.12.2026", "-5,00", "Kino", "Karten"),
+            row("03.12.2026", "4,00", "Erika Muster", "Anteil"),
+        )
+        csrf = self.csrf()
+        (spending, _, _), (income, _, _) = self.forms(self.page())
+        self.folder.chmod(0o500)
+        self.addCleanup(self.folder.chmod, 0o700)
+        for place, token, summary in (
+            ("category", spending, "<details open><summary>1 Buchung</summary>"),
+            ("income", income, '<details class="more" open><summary>Einnahmen'),
+        ):
+            with self.subTest(place=place):
+                response, body = self.post(
+                    "/categorise",
+                    {"csrf": csrf, "token": token, "category": "Wohnen"},
+                )
+
+                self.assertEqual(response.status, 500)
+                chosen = {each: said for each, said, _ in self.forms(body)}
+                self.assertEqual(chosen[token], ["Wohnen"])
+                self.assertEqual(body.count(" open>"), 1)
+                self.assertIn(summary, body)
+
+    def test_a_form_without_a_category_is_reported(self):
+        self.write("a.csv", row("02.12.2026", "4,00", "Erika Muster", "Anteil"))
+        [(token, _, _)] = self.forms(self.page())
+
+        response, body = self.post("/categorise", {"csrf": self.csrf(), "token": token})
+
+        self.assertEqual(response.status, 400)
+        self.assertIn("Bitte eine Kategorie wählen", body)
+        self.assertIsNone(self.data())
+
+    def test_a_sum_just_below_nothing_has_no_sign(self):
+        self.write("a.csv", row("02.12.2026", "0,40", "Kiosk", "Pfand"))
+        [(token, _, _)] = self.forms(self.page())
+
+        self.post(
+            "/categorise",
+            {"csrf": self.csrf(), "token": token, "category": "Freizeit"},
+        )
+
+        page = self.page()
+        self.assertIn('<div class="big">0 €</div>', page)
+        self.assertIn('<span class="sum">0 €</span>', page)
 
 
 if __name__ == "__main__":

@@ -109,14 +109,22 @@ class Exclude:
     token: str
 
 
-Command = Confirm | Exclude | SetOwn
+@dataclass(frozen=True)
+class Categorise:
+    """A correction, or the assignment of incoming money."""
+
+    token: str
+    category: str
+
+
+Command = Confirm | Exclude | Categorise | SetOwn
 
 
 @dataclass(frozen=True)
 class Entry:
     booking: Booking
-    kind: str  # "spending", "income", "transfer" or "excluded"
-    category: str | None  # None for what is not spending
+    kind: str  # "spending", "refund", "income", "transfer" or "excluded"
+    category: str | None  # None for what is neither spending nor refund
     token: str  # names the booking in forms
     doubts: tuple[str, ...]  # "similar", "transfer_tie", "own_name"
 

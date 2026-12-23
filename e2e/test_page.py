@@ -121,6 +121,29 @@ class PageTest(unittest.TestCase):
             self.assertEqual(complaints, [])
             browser.close()
 
+    def test_a_category_is_changed_and_the_sums_move(self):
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page()
+            complaints = []
+            page.on("console", lambda message: complaints.append(message.text))
+            page.goto(self.url + "?monat=2026-12")
+            sums = page.locator(".row .sum")
+            expect(sums).to_have_text(["1.221 €"])
+
+            page.get_by_text("8 Buchungen").click()
+            choice = page.get_by_label("Kategorie für Hausverwaltung Beispiel")
+            choice.select_option("Wohnen")
+            entry = page.locator("li").filter(has=choice)
+            entry.get_by_role("button", name="Übernehmen").click()
+
+            expect(page.locator(".row h3")).to_have_text(["Wohnen", "Sonstiges"])
+            expect(sums).to_have_text(["850 €", "371 €"])
+            expect(page.locator(".big")).to_have_text("1.221 €")
+            self.assertEqual(page.url, self.url + "?monat=2026-12")
+            self.assertEqual(complaints, [])
+            browser.close()
+
     def test_nothing_breaks_apart_or_scrolls_sideways_at_320_pixels(self):
         (self.folder / "gross.csv").write_bytes(LARGE.encode("cp1252"))
         # So that the page also holds cards of both kinds and a booking not counted.
@@ -159,7 +182,8 @@ class PageTest(unittest.TestCase):
 
                         expect(page.locator(".ask")).to_have_count(6)
                         not_counted = 2 if month == "2026-12" else 0
-                        expect(page.locator("li form")).to_have_count(not_counted)
+                        left_out = page.locator('li form[action="/confirm"]')
+                        expect(left_out).to_have_count(not_counted)
                         self.assertEqual(page.evaluate(BROKEN), [])
                         width = page.evaluate("document.documentElement.scrollWidth")
                         self.assertEqual(width, 320)
