@@ -448,7 +448,7 @@ class ReportTest(unittest.TestCase):
 
 
 def run_program(*arguments):
-    return subprocess.run(
+    return subprocess.run(  # noqa: S603 - our own program
         [sys.executable, Path(__file__).with_name("ausgaben.py"), *arguments],
         capture_output=True,
         check=False,

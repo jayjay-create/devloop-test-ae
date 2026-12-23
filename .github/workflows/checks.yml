@@ -21,6 +21,8 @@ jobs:
           python-version: "3.14"
       - name: Install the Python check tools
         run: make setup
+      - name: Install the system libraries of the test browser
+        run: .venv/bin/python -m playwright install --with-deps chromium
       - name: Install gitleaks
         run: |
           cd "$RUNNER_TEMP"

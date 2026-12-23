@@ -1,11 +1,12 @@
 .PHONY: check setup test-one services-up fmt-write fmt fmt-file lint lint-file \
-	types test-unit test-file test-e2e scan-secrets
+	types test-unit test-file test-e2e scan-secrets scan-code
 
-check: fmt lint types test-unit test-e2e scan-secrets
+check: fmt lint types test-unit test-e2e scan-secrets scan-code
 
 setup:
 	python3 -m venv .venv
 	.venv/bin/python -m pip install -r requirements-dev.txt
+	.venv/bin/python -m playwright install chromium
 
 fmt:
 	.venv/bin/ruff format --check .
@@ -40,10 +41,14 @@ test-one:
 
 test-e2e:
 	python3 -B -m unittest test_ausgaben.CommandLineTest
+	.venv/bin/python -B -m unittest e2e/test_page.py
 
 scan-secrets:
 	gitleaks git --no-banner --redact .
 	gitleaks dir --no-banner --redact .
+
+scan-code:
+	.venv/bin/ruff check --select S .
 
 services-up:
 	@echo "No services have to run."

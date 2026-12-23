@@ -13,10 +13,10 @@ all: devloop-check
 | types | - | types | *.py | 2s | yes | filled |
 | unit | test-file | test-unit | test_*.py | <1s | yes | filled |
 | integration | - | - | - | - | - | skipped (state): one program with no parts that talk to each other and nothing external |
-| end-to-end | - | test-e2e | - | <1s | yes | filled |
+| end-to-end | - | test-e2e | - | 2s | yes | filled |
 | secrets | - | scan-secrets | - | <1s | yes | filled |
 | dependencies | - | - | - | - | - | skipped (state): the program uses no third-party packages |
-| code-security | - | - | - | - | - | skipped (state): one small file with no network access and no shell calls |
+| code-security | - | scan-code | *.py | <1s | yes | filled |
 
 ## Running a single test
 
@@ -25,7 +25,8 @@ make test-one NAME=<test name>
 ## What these checks do not cover
 
 - Nothing checks that the program uses only the standard library.
-- Known gaps in `ruff` and `mypy` are not listed here; both run with their default rules.
+- Known gaps in `ruff` and `mypy` are not listed here; both run with their default rules,
+  and the code security check is the `S` rules of `ruff`.
 - The check tools themselves (`requirements-dev.txt`) are not scanned for vulnerabilities.
 
 ## Services that must be running

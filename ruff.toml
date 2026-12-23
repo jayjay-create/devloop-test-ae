@@ -1,0 +1,3 @@
+[lint]
+# The S rules run as the code security check (make scan-code), not with lint.
+external = ["S"]
