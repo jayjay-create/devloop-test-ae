@@ -1,3 +1,5 @@
+import copy
+import json
 import tempfile
 import unittest
 from datetime import date
@@ -5,7 +7,9 @@ from decimal import Decimal
 from pathlib import Path
 
 from unsergeld.app import Household
-from unsergeld.model import Month
+from unsergeld.german import InputError
+from unsergeld.model import Month, SetOwn
+from unsergeld.store import Store
 
 ING_HEADER = (
     "Buchung;Wertstellungsdatum;Auftraggeber/Empfänger;Buchungstext;"
@@ -17,12 +21,22 @@ def ing_row(day, amount, counterparty="Beispielladen", purpose="Einkauf", value=
     return f"{day};{value or day};{counterparty};Lastschrift;{purpose};{amount};EUR"
 
 
-class HouseholdTest(unittest.TestCase):
+DKB_HEADER = (
+    '"Buchungsdatum";"Wertstellung";"Status";"Zahlungspflichtige*r";'
+    '"Zahlungsempfänger*in";"Verwendungszweck";"Umsatztyp";"IBAN";"Betrag (€)"'
+)
+
+
+class HouseholdCase(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.folder = Path(temporary.name)
-        self.household = Household(self.folder, today=lambda: date(2026, 12, 23))
+        self.household = Household(
+            self.folder,
+            Store(self.folder / "unser-geld.json"),
+            today=lambda: date(2026, 12, 23),
+        )
 
     def write(self, name, *rows):
         content = "".join(line + "\r\n" for line in (ING_HEADER, *rows))
@@ -31,6 +45,8 @@ class HouseholdTest(unittest.TestCase):
     def spent(self, month=None):
         return self.household.view(month).total_spent
 
+
+class HouseholdTest(HouseholdCase):
     def test_outgoing_money_is_spent_and_incoming_is_income(self):
         self.write(
             "a.csv",
@@ -214,6 +230,323 @@ class HouseholdTest(unittest.TestCase):
         self.write("a.csv", ing_row("01.12.2026", "-1,00"))
 
         self.assertEqual(self.spent(), Decimal(1))
+
+    def test_a_damaged_data_file_is_reported_and_never_overwritten(self):
+        self.write("a.csv", ing_row("01.12.2026", "-1,00"))
+        path = self.folder / "unser-geld.json"
+        good = {
+            "version": 1,
+            "rules": [{"type": "word", "match": "Laden", "category": "Wohnen"}],
+            "budgets": {"Wohnen": "900.00"},
+            "decisions": [
+                {
+                    "booking": {
+                        "booked": "2026-12-01",
+                        "value": "2026-12-01",
+                        "amount": "-25.00",
+                        "counterparty": "Erika Muster",
+                        "purpose": "Umbuchung",
+                        "n": 1,
+                    },
+                    "counts": True,
+                    "category": None,
+                }
+            ],
+            "own": {"ibans": ["DE00000000000000000000"], "names": ["Erika Muster"]},
+        }
+        path.write_text(json.dumps(good), encoding="utf-8")
+        self.assertEqual(self.household.view().data_error, "")
+        for damage, content in damaged(good):
+            with self.subTest(damage=damage):
+                path.write_bytes(content)
+
+                view = self.household.view()
+
+                self.assertIn("unser-geld.json ist beschädigt", view.data_error)
+                self.assertEqual((view.months, view.categories), ((), ()))
+                self.assertEqual(view.total_spent, 0)
+                with self.assertRaisesRegex(InputError, "beschädigt"):
+                    self.household.apply(SetOwn((), ("Alex Muster",)))
+                self.assertEqual(path.read_bytes(), content)
+
+    def test_a_data_file_that_cannot_be_opened_counts_as_damaged(self):
+        (self.folder / "unser-geld.json").mkdir()
+
+        self.assertIn("beschädigt", self.household.view().data_error)
+
+
+# Invented: the current account at ING, one at DKB and a second one at ING.
+ING = "DE00000000000000000000"
+DKB = "DE11111111111111111111"
+OTHER = "DE33333333333333333333"
+
+
+def dkb_row(day, amount, iban, counterparty="Erika Muster", purpose="Umbuchung"):
+    kind = "Ausgang" if amount.startswith("-") else "Eingang"
+    return (
+        f'"{day}";"{day}";"Gebucht";"{counterparty}";"{counterparty}";'
+        f'"{purpose}";"{kind}";"{iban}";"{amount}"'
+    )
+
+
+class AccountsCase(HouseholdCase):
+    def ing(self, name, *rows, account=ING):
+        lines = (f"IBAN;{account}", "", ING_HEADER, *rows)
+        content = "".join(line + "\r\n" for line in lines)
+        (self.folder / name).write_bytes(content.encode("cp1252"))
+
+    def dkb(self, name, *rows, account=DKB):
+        lines = (f'"Girokonto";"{account}"', '""', DKB_HEADER, *rows)
+        content = "".join(line + "\r\n" for line in lines)
+        (self.folder / name).write_bytes(content.encode("utf-8-sig"))
+
+    def own(self, ibans=(ING, DKB), names=()):
+        self.household.apply(SetOwn(ibans, names))
+
+
+def named(entries):
+    """Day, amount and doubts of each entry, oldest first."""
+    return sorted(
+        (e.booking.booked.day, int(e.booking.amount), *e.doubts) for e in entries
+    )
+
+
+def counted(view):
+    entries = [e for category in view.categories for e in category.entries]
+    return named((*entries, *view.income))
+
+
+class TransferTest(AccountsCase):
+    def test_the_own_ibans_and_names_are_kept(self):
+        self.own((ING,), ("Erika Muster",))
+
+        view = Household(self.folder, Store(self.folder / "unser-geld.json")).view()
+
+        self.assertEqual((view.own_ibans, view.own_names), ((ING,), ("Erika Muster",)))
+
+    def test_a_booking_to_an_own_iban_does_not_count(self):
+        self.dkb("dkb.csv", dkb_row("10.12.26", "-100", "de00 0000 0000 0000 0000 00"))
+        self.assertEqual(self.spent(), 100)
+
+        self.own(("de000000 00000000000000",))
+
+        view = self.household.view()
+        self.assertEqual(view.total_spent, 0)
+        self.assertEqual(named(view.not_counted), [(10, -100)])
+        self.assertEqual([e.kind for e in view.not_counted], ["transfer"])
+        self.assertEqual(view.own_ibans, (ING,))
+
+    def test_the_counter_booking_within_three_days_does_not_count(self):
+        self.own()
+        for day in (7, 10, 13):
+            with self.subTest(day=day):
+                self.dkb("dkb.csv", dkb_row("10.12.26", "100", ING))
+                self.ing("ing.csv", ing_row(f"{day:02}.12.2026", "-100,00"))
+
+                view = self.household.view()
+
+                self.assertEqual(counted(view), [])
+                self.assertEqual(
+                    named(view.not_counted), sorted([(10, 100), (day, -100)])
+                )
+
+    def test_a_booking_four_days_apart_counts(self):
+        self.own()
+        for day in (6, 14):
+            with self.subTest(day=day):
+                self.dkb("dkb.csv", dkb_row("10.12.26", "100", ING))
+                self.ing("ing.csv", ing_row(f"{day:02}.12.2026", "-100,00"))
+
+                view = self.household.view()
+
+                self.assertEqual(counted(view), [(day, -100)])
+                self.assertEqual(view.to_confirm, ())
+
+    def test_another_amount_or_the_same_direction_is_no_counter_booking(self):
+        self.own()
+        self.dkb("dkb.csv", dkb_row("10.12.26", "-100", ING))
+        self.ing(
+            "ing.csv",
+            ing_row("10.12.2026", "101,00"),
+            ing_row("11.12.2026", "-100,00"),
+        )
+
+        view = self.household.view()
+
+        self.assertEqual(counted(view), [(10, 101), (11, -100)])
+        self.assertEqual(view.to_confirm, ())
+
+    def test_two_candidates_for_one_transfer_count_and_are_doubtful(self):
+        self.own()
+        self.dkb("dkb.csv", dkb_row("10.12.26", "100", ING))
+        self.ing(
+            "ing.csv",
+            ing_row("09.12.2026", "-100,00"),
+            ing_row("11.12.2026", "-100,00"),
+        )
+
+        view = self.household.view()
+
+        tied = [(9, -100, "transfer_tie"), (11, -100, "transfer_tie")]
+        self.assertEqual(counted(view), tied)
+        self.assertEqual(named(view.to_confirm), tied)
+        self.assertEqual(named(view.not_counted), [(10, 100)])
+
+    def test_one_counter_booking_for_two_transfers_counts_and_is_doubtful(self):
+        self.own()
+        self.dkb(
+            "dkb.csv",
+            dkb_row("09.12.26", "100", ING),
+            dkb_row("11.12.26", "100", ING),
+        )
+        self.ing("ing.csv", ing_row("10.12.2026", "-100,00"))
+
+        self.assertEqual(counted(self.household.view()), [(10, -100, "transfer_tie")])
+
+    def test_a_candidate_that_another_transfer_claims_stays_doubtful(self):
+        self.own()
+        # The first reaches the booking of the 8th only, the second reaches both.
+        self.dkb(
+            "dkb.csv",
+            dkb_row("06.12.26", "100", ING),
+            dkb_row("10.12.26", "100", ING),
+        )
+        self.ing(
+            "ing.csv",
+            ing_row("08.12.2026", "-100,00"),
+            ing_row("12.12.2026", "-100,00"),
+        )
+
+        self.assertEqual(
+            counted(self.household.view()),
+            [(8, -100, "transfer_tie"), (12, -100, "transfer_tie")],
+        )
+
+    def test_each_transfer_pairs_with_its_own_counter_booking(self):
+        self.own()
+        self.dkb(
+            "dkb.csv",
+            dkb_row("01.12.26", "100", ING),
+            dkb_row("10.12.26", "100", ING),
+        )
+        self.ing(
+            "ing.csv",
+            ing_row("02.12.2026", "-100,00"),
+            ing_row("11.12.2026", "-100,00"),
+        )
+
+        self.assertEqual(counted(self.household.view()), [])
+
+    def test_a_dkb_booking_without_iban_is_no_counter_booking(self):
+        self.own()
+        self.dkb(
+            "dkb.csv",
+            dkb_row("10.12.26", "-100", ING),
+            dkb_row("10.12.26", "100", ""),
+        )
+
+        view = self.household.view()
+
+        self.assertEqual(counted(view), [(10, 100)])
+        self.assertEqual(view.to_confirm, ())
+
+    def test_only_the_account_the_iban_names_is_searched(self):
+        self.own((ING, DKB, OTHER))
+        self.dkb("dkb.csv", dkb_row("10.12.26", "100", "de00 0000 0000 0000 0000 00"))
+        other = ing_row("10.12.2026", "-100,00", purpose="anderes Konto")
+        self.ing("other.csv", other, account=OTHER)
+        for rows, left in (
+            ((), [(10, -100)]),
+            ((ing_row("11.12.2026", "-100,00"),), [(10, -100)]),
+        ):
+            with self.subTest(rows=len(rows)):
+                self.ing("ing.csv", *rows, account="DE00 0000 0000 0000 0000 00")
+
+                view = self.household.view()
+
+                self.assertEqual(counted(view), left)
+                self.assertEqual(view.to_confirm, ())
+
+    def test_an_account_without_a_statement_is_searched_everywhere(self):
+        self.own((ING, DKB, OTHER))
+        self.dkb("dkb.csv", dkb_row("10.12.26", "100", OTHER))
+        self.ing("ing.csv", ing_row("10.12.2026", "-100,00"))
+
+        self.assertEqual(counted(self.household.view()), [])
+
+    def test_an_overlapping_export_without_iban_keeps_the_account_known(self):
+        self.own()
+        self.dkb("dkb.csv", dkb_row("10.12.26", "100", ING))
+        row = ing_row("10.12.2026", "-100,00")
+        self.ing("b.csv", row)
+        for name in ("a.csv", "c.csv"):
+            with self.subTest(without_iban=name):
+                self.write(name, row)
+
+                self.assertEqual(counted(self.household.view()), [])
+                (self.folder / name).unlink()
+
+
+def damaged(good):
+    """Every way the data file can be off, one at a time."""
+
+    def change(*path, to):
+        data = copy.deepcopy(good)
+        target = data
+        for step in path[:-1]:
+            target = target[step]
+        target[path[-1]] = to
+        return json.dumps(data).encode()
+
+    def without(*path):
+        data = copy.deepcopy(good)
+        target = data
+        for step in path[:-1]:
+            target = target[step]
+        del target[path[-1]]
+        return json.dumps(data).encode()
+
+    key = ("decisions", 0, "booking")
+    yield "no JSON", b"{"
+    yield "not UTF-8", b"\xff"
+    yield "not an object", b"[]"
+    yield "too deep", b"[" * 100_000
+    yield "a key twice", json.dumps(good).replace("{", '{"version": 1, ', 1).encode()
+    yield "another version", change("version", to=2)
+    yield "a version of another type", change("version", to=True)
+    for part in (
+        (),
+        ("rules", 0),
+        ("decisions", 0),
+        key,
+        ("own",),
+    ):
+        yield f"an unknown key in {part}", change(*part, "mehr", to=1)
+    for part in (("own",), ("rules",), (*key, "n"), ("decisions", 0, "counts")):
+        yield f"{part} missing", without(*part)
+    yield "another rule type", change("rules", 0, "type", to="regex")
+    yield "an unknown rule category", change("rules", 0, "category", to="Reisen")
+    yield "a rule word that is none", change("rules", 0, "match", to=1)
+    yield "an empty rule word", change("rules", 0, "match", to="")
+    yield "rules that are no list", change("rules", to={})
+    yield "an unknown budget category", change("budgets", "Reisen", to="1")
+    yield "a budget as a number", change("budgets", "Wohnen", to=900)
+    yield "a budget that is none", change("budgets", "Wohnen", to="NaN")
+    yield "a budget below zero", change("budgets", "Wohnen", to="-1")
+    yield "budgets that are no object", change("budgets", to=[])
+    yield "a date that is none", change(*key, "booked", to="2026-13-01")
+    yield "a date in another form", change(*key, "value", to="20261201")
+    yield "an amount as a number", change(*key, "amount", to=-25)
+    yield "an amount that is none", change(*key, "amount", to="1e3")
+    yield "a counterparty that is no text", change(*key, "counterparty", to=None)
+    yield "half a character", change(*key, "purpose", to="\ud800")
+    yield "a count below one", change(*key, "n", to=0)
+    yield "a count of another type", change(*key, "n", to=True)
+    yield "counts as a number", change("decisions", 0, "counts", to=1)
+    yield "an unknown category", change("decisions", 0, "category", to="Reisen")
+    yield "two decisions for one booking", change("decisions", to=good["decisions"] * 2)
+    yield "an IBAN that is no text", change("own", "ibans", to=[1])
+    yield "names that are no list", change("own", "names", to="Erika")
 
 
 if __name__ == "__main__":

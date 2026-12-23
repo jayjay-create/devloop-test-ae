@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from unsergeld.app import Household
+from unsergeld.store import Store
 from unsergeld.web.server import create_server
 
 _USAGE = "Aufruf: python3 -m unsergeld ORDNER [--port N]"
@@ -35,7 +36,8 @@ def main() -> None:
     # Path("") is the current directory, which nobody named.
     if not arguments.folder:
         sys.exit(unreadable)
-    household = Household(Path(arguments.folder))
+    folder = Path(arguments.folder)
+    household = Household(folder, Store(folder / "unser-geld.json"))
     try:
         household.view()
     except OSError:

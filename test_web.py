@@ -8,6 +8,7 @@ from datetime import date
 from pathlib import Path
 
 from unsergeld.app import Household
+from unsergeld.store import Store
 from unsergeld.web.server import create_server
 
 HEADER = (
@@ -26,7 +27,9 @@ class ServerTest(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.folder = Path(temporary.name)
-        household = Household(self.folder, today=lambda: TODAY)
+        household = Household(
+            self.folder, Store(self.folder / "unser-geld.json"), today=lambda: TODAY
+        )
         server = create_server(household, 0, today=lambda: TODAY)
         self.address, self.port = server.server_address[:2]
         thread = threading.Thread(target=server.serve_forever, args=(0.01,))
