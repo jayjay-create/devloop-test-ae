@@ -4,6 +4,7 @@ It needs Playwright, so it lives outside what the system python3 discovers:
 .venv/bin/python -B -m unittest e2e/test_page.py
 """
 
+import json
 import shutil
 import subprocess
 import sys
@@ -20,10 +21,14 @@ PROJECT = Path(__file__).parent.parent
 LARGE = (
     "Buchung;Wertstellungsdatum;Auftraggeber/Empfänger;Buchungstext;"
     "Verwendungszweck;Betrag;Währung\r\n"
-    "02.12.2026;02.12.2026;Beispielbank;Lastschrift;Kauf;-9.997.675,80;EUR\r\n"
+    "02.12.2026;02.12.2026;Beispielbank;Lastschrift;Kauf;-9.997.456,00;EUR\r\n"
     # A purpose without blanks that is longer than a line has to break inside.
     f"02.12.2026;02.12.2026;Beispielshop;Lastschrift;{'X' * 60};-85,00;EUR\r\n"
     "02.12.2026;02.12.2026;Haftpflichtversicherung AG;Lastschrift;Beitrag;-1.234,50;EUR\r\n"
+    # Words that are wider than a card with its full padding leaves them.
+    "04.12.2026;04.12.2026;Wohnungsbaugenossenschaft;Lastschrift;Miete;-1,00;EUR\r\n"
+    "04.12.2026;04.12.2026;Rechtsschutzversicherung;Lastschrift;Beitrag;-1,00;EUR\r\n"
+    "04.12.2026;04.12.2026;Lebensversicherungsverein;Lastschrift;Beitrag;-1,00;EUR\r\n"
     "03.12.2026;03.12.2026;Erika Muster;Gutschrift;Erlös;9.998.995,30;EUR\r\n"
 )
 
@@ -46,7 +51,8 @@ BROKEN = """() => {
     }
   };
   check("header b, h2, h3, summary, .hero p, .quiet, li > span:first-child", false);
-  check(".big, .sum, li > span:last-child, nav a, nav span", true);
+  check(".ask b > span:last-child, .why, button, label, .doubt", false);
+  check(".big, .sum, li > span:nth-child(2), .amount, nav a, nav span", true);
   return broken;
 }"""
 
@@ -76,12 +82,12 @@ class PageTest(unittest.TestCase):
 
             page.goto(self.url + "?monat=2026-12")
 
-            expect(page.locator(".big")).to_have_text("1.004 €")
+            expect(page.locator(".big")).to_have_text("1.221 €")
             expect(page.get_by_text("gibt es keine")).to_have_count(0)
             expect(page.get_by_text("unvollständig")).to_have_count(0)
             booking = page.get_by_text("Hausverwaltung Beispiel")
             expect(booking).to_be_hidden()
-            page.get_by_text("5 Buchungen").click()
+            page.get_by_text("8 Buchungen").click()
             expect(booking).to_be_visible()
 
             page.get_by_role("link", name="‹ November 2026").click()
@@ -90,8 +96,54 @@ class PageTest(unittest.TestCase):
             self.assertEqual(complaints, [])
             browser.close()
 
+    def test_an_own_iban_is_entered_and_a_doubtful_booking_confirmed(self):
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page()
+            complaints = []
+            page.on("console", lambda message: complaints.append(message.text))
+            page.goto(self.url + "?monat=2026-12")
+            expect(page.locator(".big")).to_have_text("1.221 €")
+
+            page.get_by_text("Einstellungen").click()
+            page.get_by_label("Eigene IBANs").fill("DE00 0000 0000 0000 0000 00")
+            page.get_by_role("button", name="Speichern").click()
+
+            expect(page.locator(".big")).to_have_text("1.021 €")
+            cards = page.locator(".ask")
+            expect(cards).to_have_count(2)
+
+            cards.first.get_by_role("button", name="Echt, zählt").click()
+
+            expect(cards).to_have_count(1)
+            expect(page.locator(".big")).to_have_text("1.021 €")
+            self.assertEqual(page.url, self.url + "?monat=2026-12")
+            self.assertEqual(complaints, [])
+            browser.close()
+
     def test_nothing_breaks_apart_or_scrolls_sideways_at_320_pixels(self):
         (self.folder / "gross.csv").write_bytes(LARGE.encode("cp1252"))
+        # So that the page also holds cards of both kinds and a booking not counted.
+        (self.folder / "unser-geld.json").write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "rules": [],
+                    "budgets": {},
+                    "decisions": [],
+                    "own": {
+                        "ibans": ["DE00000000000000000000"],
+                        "names": [
+                            "Haftpflichtversicherung AG",
+                            "Wohnungsbaugenossenschaft",
+                            "Rechtsschutzversicherung",
+                            "Lebensversicherungsverein",
+                        ],
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             page = browser.new_page(viewport={"width": 320, "height": 800})
@@ -105,6 +157,9 @@ class PageTest(unittest.TestCase):
                         for summary in page.locator("summary").all():
                             summary.click()
 
+                        expect(page.locator(".ask")).to_have_count(6)
+                        not_counted = 2 if month == "2026-12" else 0
+                        expect(page.locator("li form")).to_have_count(not_counted)
                         self.assertEqual(page.evaluate(BROKEN), [])
                         width = page.evaluate("document.documentElement.scrollWidth")
                         self.assertEqual(width, 320)

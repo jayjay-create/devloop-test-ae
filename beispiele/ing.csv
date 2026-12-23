@@ -12,7 +12,10 @@ Sortierung;Datum absteigend
 In der CSV-Datei finden Sie alle bereits gebuchten Umsätze. Die vorgemerkten Umsätze werden nicht aufgenommen, auch wenn sie in Ihrem Internetbanking angezeigt werden.
 
 Buchung;Wertstellungsdatum;Auftraggeber/Empfänger;Buchungstext;Verwendungszweck;Referenz;Saldo;Währung;Betrag;Währung
+18.12.2026;18.12.2026;Max Muster;Gutschrift;Haushaltskonto;;2.683,20;EUR;200,00;EUR
 15.12.2026;15.12.2026;Verkehrsbetrieb Beispielstadt;Lastschrift;Monatskarte;;2.500,00;EUR;-29,00;EUR
+12.12.2026;12.12.2026;Bäckerei Beispiel;Lastschrift;Brot;;2.512,20;EUR;-8,40;EUR
+12.12.2026;12.12.2026;Bäckerei Beispiel;Lastschrift;Kuchen;;2.520,60;EUR;-8,40;EUR
 05.12.2026;05.12.2026;Beispielmarkt GmbH;Lastschrift;Wocheneinkauf;;2.529,00;EUR;-63,40;EUR
 01.12.2026;01.12.2026;Hausverwaltung Beispiel;Dauerauftrag / Terminüberweisung;Miete Dezember;;2.592,40;EUR;-850,00;EUR
 28.11.2026;28.11.2026;Beispielfirma AG;Gutschrift;Gehalt November;;3.442,40;EUR;2.300,00;EUR

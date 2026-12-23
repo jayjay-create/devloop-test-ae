@@ -3,3 +3,5 @@
 __pycache__/
 .venv/
 .DS_Store
+unser-geld.json
+unser-geld.json*.tmp
