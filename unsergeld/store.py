@@ -3,7 +3,8 @@
 import json
 import os
 import re
-import tempfile
+import secrets
+import stat
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -28,30 +29,38 @@ class Store:
         except FileNotFoundError:
             return Data()
         except OSError:
-            raise self._damaged() from None
+            raise self._refused("kann nicht gelesen werden") from None
         try:
             return _data(json.loads(content.decode("utf-8"), object_pairs_hook=_unique))
         except (ValueError, TypeError, RecursionError):
-            raise self._damaged() from None
+            raise self._refused("ist beschädigt") from None
 
     def save(self, data: Data) -> None:
-        """Replaces the file as a whole, so it is never left half written."""
+        """Replaces the file as a whole, so it is never left half written.
+
+        Its access mode stays; a new file gets what the umask gives.
+        """
         content = json.dumps(_json(data), ensure_ascii=False, indent=2) + "\n"
-        handle, temporary = tempfile.mkstemp(
-            dir=self._path.parent, prefix=self._path.name, suffix=".tmp"
-        )
         try:
-            with os.fdopen(handle, "wb") as file:
+            mode = stat.S_IMODE(self._path.stat().st_mode)
+        except FileNotFoundError:
+            mode = None
+        name = f"{self._path.name}{secrets.token_hex(8)}.tmp"
+        temporary = self._path.with_name(name)
+        try:
+            with temporary.open("xb") as file:
+                if mode is not None:
+                    os.fchmod(file.fileno(), mode)
                 file.write(content.encode("utf-8"))
                 file.flush()
                 os.fsync(file.fileno())
-            os.replace(temporary, self._path)
+            temporary.replace(self._path)
         finally:
-            Path(temporary).unlink(missing_ok=True)
+            temporary.unlink(missing_ok=True)
 
-    def _damaged(self) -> InputError:
+    def _refused(self, why: str) -> InputError:
         return InputError(
-            f"Die Datei {self._path.name} ist beschädigt. Sie bleibt, wie sie ist."
+            f"Die Datei {self._path.name} {why}. Sie bleibt, wie sie ist."
         )
 
 
