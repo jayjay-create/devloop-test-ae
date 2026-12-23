@@ -1,4 +1,4 @@
-<!-- devloop: 0.229.0 -->
+<!-- devloop: 0.242.0 508737215 -->
 # Coding standards
 
 - A test of behaviour with several variants (encodings, signs, blanks on either side, number types) uses an input on which the wrong variant gives a different result.

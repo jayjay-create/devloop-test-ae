@@ -1,4 +1,4 @@
-<!-- devloop: 0.229.0 -->
+<!-- devloop: 0.242.0 508737215 -->
 # Glossary and decision records
 
 - Glossary: `CONTEXT.md` at the root. A term goes in the moment it comes up, not
