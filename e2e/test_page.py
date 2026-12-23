@@ -5,6 +5,7 @@ It needs Playwright, so it lives outside what the system python3 discovers:
 """
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -58,6 +59,7 @@ BROKEN = """() => {
     }
   };
   check("header b, h2, h3, summary, .hero p, .quiet, li > span:first-child", false);
+  check(".row .state, .of", false);
   check(".ask b > span:last-child, .why, button, label, .doubt", false);
   check(".big, .sum, li > span:nth-child(2), .amount, nav a, nav span", true);
   return broken;
@@ -153,6 +155,37 @@ class PageTest(unittest.TestCase):
             self.assertEqual(complaints, [])
             browser.close()
 
+    def test_a_budget_below_the_spending_is_warned_about_in_words(self):
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page()
+            complaints = []
+            page.on("console", lambda message: complaints.append(message.text))
+            page.goto(self.url + "?monat=2026-11")
+            expect(page.get_by_text("über dem Budget")).to_have_count(0)
+
+            page.get_by_text("Einstellungen").click()
+            field = page.get_by_label("Budget Sonstiges in Euro")
+            field.fill("900")
+            field.press("Enter")
+
+            # "ist" or "war", as the month lies to the day of the run.
+            expect(page.locator(".hero .state")).to_have_text(
+                re.compile(r"^Sonstiges (ist|war) über dem Budget\.$")
+            )
+            expect(page.locator(".row .state")).to_have_text("▲ 22 € über Budget")
+            expect(page.locator(".big")).to_have_text("22 €")
+            self.assertEqual(page.url, self.url + "?monat=2026-11")
+            # The policy of the page must not stop the width or the colour.
+            row = page.locator(".row").bounding_box()
+            bar = page.locator(".bar i").bounding_box()
+            self.assertEqual(bar["width"], row["width"])
+            expect(page.locator(".bar i")).to_have_css(
+                "background-color", "rgb(176, 57, 31)"
+            )
+            self.assertEqual(complaints, [])
+            browser.close()
+
     def test_nothing_breaks_apart_or_scrolls_sideways_at_320_pixels(self):
         (self.folder / "gross.csv").write_bytes(LARGE.encode("cp1252"))
         # So that the page also holds cards of both kinds and a booking not counted.
@@ -161,7 +194,13 @@ class PageTest(unittest.TestCase):
                 {
                     "version": 1,
                     "rules": [],
-                    "budgets": {},
+                    # Over, nearly used up and in order, one of seven digits.
+                    "budgets": {
+                        "Wohnen": "9999999.00",
+                        "Lebensmittel": "0.00",
+                        "Freizeit": "50.50",
+                        "Sonstiges": "1.00",
+                    },
                     "decisions": [],
                     "own": {
                         "ibans": ["DE00000000000000000000"],
