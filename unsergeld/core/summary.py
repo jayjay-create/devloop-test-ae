@@ -9,19 +9,20 @@ from unsergeld.model import CATEGORIES, Category, Entry, Month, UnreadFile, View
 
 def _state(spent: Decimal, budget: Decimal) -> str:
     # A budget of nothing is kept as long as nothing is spent.
-    if spent >= budget and spent > 0:
+    if spent <= 0:
+        return "ok"
+    if spent >= budget:
         return "over"
-    return "warning" if spent * 5 >= budget * 4 and spent > 0 else "ok"
+    return "warning" if spent * 5 >= budget * 4 else "ok"
 
 
-def _urgency(category: Category) -> tuple[int, Fraction | float]:
-    """Over before nearly used up before the rest, the first two by percentage."""
+def _urgency(category: Category) -> Fraction | float:
+    """Over and nearly used up by percentage, which puts over first; then the rest."""
     if category.budget is None or category.state == "ok":
-        return 2, 0
-    rank = 0 if category.state == "over" else 1
+        return 0
     if not category.budget:
-        return rank, -float("inf")
-    return rank, -Fraction(category.spent) / Fraction(category.budget)
+        return -float("inf")
+    return -Fraction(category.spent) / Fraction(category.budget)
 
 
 def summarise(

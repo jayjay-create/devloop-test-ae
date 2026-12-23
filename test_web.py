@@ -624,9 +624,9 @@ class ServerTest(unittest.TestCase):
             [token] = [
                 token
                 for token, _, _ in self.forms(self.page())
-                if f"Kategorie:{token}" not in self.sorted_tokens
+                if token not in self.sorted_tokens
             ]
-            self.sorted_tokens.add(f"Kategorie:{token}")
+            self.sorted_tokens.add(token)
             self.post(
                 "/categorise",
                 {"csrf": self.csrf(), "token": token, "category": category},
