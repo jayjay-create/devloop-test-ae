@@ -170,7 +170,8 @@ class PageTest(unittest.TestCase):
             browser = playwright.chromium.launch()
             page = browser.new_page(viewport={"width": 1280, "height": 800})
 
-            page.goto(self.url + "?monat=2026-12")
+            # No month is later than this one, so no link follows the label.
+            page.goto(self.url + "?monat=9999-12")
 
             label = page.locator("nav span").bounding_box()
             header = page.locator("header").bounding_box()
