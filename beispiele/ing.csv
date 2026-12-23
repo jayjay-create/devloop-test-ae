@@ -1,0 +1,20 @@
+Umsatzanzeige;Datei erstellt am: 23.12.2026 10:00
+
+IBAN;DE00 0000 0000 0000 0000 00
+Kontoname;Girokonto
+Bank;ING
+Kunde;Erika Muster
+Zeitraum;01.11.2026 - 23.12.2026
+Saldo;2.500,00;EUR
+
+Sortierung;Datum absteigend
+
+In der CSV-Datei finden Sie alle bereits gebuchten Umsätze. Die vorgemerkten Umsätze werden nicht aufgenommen, auch wenn sie in Ihrem Internetbanking angezeigt werden.
+
+Buchung;Wertstellungsdatum;Auftraggeber/Empfänger;Buchungstext;Verwendungszweck;Referenz;Saldo;Währung;Betrag;Währung
+15.12.2026;15.12.2026;Verkehrsbetrieb Beispielstadt;Lastschrift;Monatskarte;;2.500,00;EUR;-29,00;EUR
+05.12.2026;05.12.2026;Beispielmarkt GmbH;Lastschrift;Wocheneinkauf;;2.529,00;EUR;-63,40;EUR
+01.12.2026;01.12.2026;Hausverwaltung Beispiel;Dauerauftrag / Terminüberweisung;Miete Dezember;;2.592,40;EUR;-850,00;EUR
+28.11.2026;28.11.2026;Beispielfirma AG;Gutschrift;Gehalt November;;3.442,40;EUR;2.300,00;EUR
+07.11.2026;07.11.2026;Beispielmarkt GmbH;Lastschrift;Wocheneinkauf;;1.142,40;EUR;-51,20;EUR
+02.11.2026;02.11.2026;Hausverwaltung Beispiel;Dauerauftrag / Terminüberweisung;Miete November;;1.193,60;EUR;-850,00;EUR

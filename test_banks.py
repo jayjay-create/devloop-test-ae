@@ -304,7 +304,7 @@ class DkbTest(unittest.TestCase):
     def test_a_pending_row_is_left_out(self):
         statement = Dkb().read(
             dkb_text(
-                dkb_row(status="Vorgemerkt", value="", amount="-99,00"),
+                dkb_row(status="Vorgemerkt", amount="-99,00"),
                 dkb_row(amount="-1,00"),
             )
         )

@@ -6,6 +6,7 @@ check: fmt lint types test-unit test-e2e scan-secrets
 setup:
 	python3 -m venv .venv
 	.venv/bin/python -m pip install -r requirements-dev.txt
+	.venv/bin/python -m playwright install chromium
 
 fmt:
 	.venv/bin/ruff format --check .

@@ -26,7 +26,7 @@ class ServerTest(unittest.TestCase):
         self.folder = Path(temporary.name)
         household = Household(self.folder, today=lambda: TODAY)
         server = create_server(household, 0, today=lambda: TODAY)
-        self.port = server.server_address[1]
+        self.address, self.port = server.server_address[:2]
         thread = threading.Thread(target=server.serve_forever, args=(0.01,))
         thread.start()
         self.addCleanup(thread.join)
@@ -51,6 +51,9 @@ class ServerTest(unittest.TestCase):
         response, body = self.request(path)
         self.assertEqual(response.status, status)
         return body
+
+    def test_it_listens_on_this_computer_only(self):
+        self.assertEqual(self.address, "127.0.0.1")
 
     def test_the_page_shows_the_spending_of_the_current_month(self):
         self.write(
