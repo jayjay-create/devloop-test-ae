@@ -536,19 +536,27 @@ class ServerTest(unittest.TestCase):
             for token, options in found
         ]
 
+    def hidden_fields(self, page):
+        """What the first category form sends without being asked."""
+        form = page.partition('action="/categorise">')[2].partition("<select")[0]
+        return dict(re.findall(r'type="hidden" name="(\w+)" value="([^"]*)"', form))
+
     def test_a_category_is_changed_in_the_booking_list(self):
-        self.write("a.csv", row("02.12.2026", "-5,00", "Kino", "Karten"))
+        # Not the month of today, so that the form has to say which one it was.
+        self.write("a.csv", row("02.11.2026", "-5,00", "Kino", "Karten"))
         categories = ["Wohnen", "Lebensmittel", "Mobilität", "Freizeit", "Sonstiges"]
-        [(token, chosen, offered)] = self.forms(self.page())
+        before = self.page("/?monat=2026-11")
+        [(token, chosen, offered)] = self.forms(before)
         self.assertEqual((chosen, offered), (["Sonstiges"], categories))
-        form = {"csrf": self.csrf(), "token": token, "monat": "2026-12"}
+        form = self.hidden_fields(before)
 
         response, _ = self.post("/categorise", {**form, "category": "Freizeit"})
 
         self.assertEqual(response.status, 303)
-        self.assertEqual(response.headers["Location"], "/?monat=2026-12")
-        page = self.page()
+        self.assertEqual(response.headers["Location"], "/?monat=2026-11")
+        page = self.page("/?monat=2026-11")
         self.assertIn('<h3>Freizeit</h3><span class="sum">5 €</span>', page)
+        self.assertNotIn("Erstattung", page)
         self.assertNotIn("<h3>Sonstiges</h3>", page)
         self.assertEqual(self.forms(page), [(token, ["Freizeit"], categories)])
 
@@ -604,6 +612,7 @@ class ServerTest(unittest.TestCase):
         )
         csrf = self.csrf()
         (spending, _, _), (income, _, _) = self.forms(self.page())
+        before = {each: said for each, said, _ in self.forms(self.page())}
         self.folder.chmod(0o500)
         self.addCleanup(self.folder.chmod, 0o700)
         for place, token, summary in (
@@ -618,7 +627,7 @@ class ServerTest(unittest.TestCase):
 
                 self.assertEqual(response.status, 500)
                 chosen = {each: said for each, said, _ in self.forms(body)}
-                self.assertEqual(chosen[token], ["Wohnen"])
+                self.assertEqual(chosen, {**before, token: ["Wohnen"]})
                 self.assertEqual(body.count(" open>"), 1)
                 self.assertIn(summary, body)
 

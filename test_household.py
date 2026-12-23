@@ -917,6 +917,16 @@ class CategoriseTest(CategoryCase):
         data = json.loads((self.folder / "unser-geld.json").read_bytes())
         self.assertEqual([said["category"] for said in data["decisions"]], [None])
 
+    def test_turning_a_doubtful_refund_into_income_settles_the_doubt(self):
+        first = ing_row("02.12.2026", "4,00", "Alex Muster", "eins")
+        self.write("a.csv", first)
+        self.categorise("eins", "Freizeit")
+        self.write("a.csv", first, ing_row("02.12.2026", "4,00", "Alex Muster", "zwei"))
+
+        self.categorise("eins", INCOME)
+
+        self.assertEqual(self.decisions(), [("eins", True, None)])
+
     def test_money_that_went_out_is_never_income(self):
         self.write("a.csv", ing_row("04.12.2026", "-4,00", "Kino", "Karten"))
 
@@ -1088,6 +1098,58 @@ class CategoriseTest(CategoryCase):
         self.categorise("Kauf", "Freizeit")
 
         self.assertEqual(self.decisions(), [])
+
+    def test_a_bookings_own_category_beats_a_rule(self):
+        for amount, kind in (("-4,00", "spending"), ("4,00", "refund")):
+            with self.subTest(kind):
+                (self.folder / "unser-geld.json").unlink(missing_ok=True)
+                self.write(
+                    "a.csv",
+                    ing_row("02.12.2026", amount, "", "Kino Karten"),
+                    ing_row("03.12.2026", "-9,00", "Kino", "Abo"),
+                )
+                self.categorise("Kino Karten", "Wohnen")
+
+                self.categorise("Abo", "Freizeit")
+
+                self.assertEqual(self.sorted_into()["Kino Karten"], "Wohnen")
+
+    def test_a_new_category_keeps_that_a_confirmed_booking_counts(self):
+        for name in ("Alex Muster", ""):
+            with self.subTest(counterparty=name):
+                (self.folder / "unser-geld.json").unlink(missing_ok=True)
+                self.write(
+                    "a.csv",
+                    ing_row("02.12.2026", "-1,00", name, "eins"),
+                    ing_row("02.12.2026", "-1,00", name, "zwei"),
+                )
+                self.household.apply(Confirm(self.token_of("eins")))
+
+                self.categorise("eins", "Freizeit")
+
+                said = {purpose: counts for purpose, counts, _ in self.decisions()}
+                self.assertIs(said["eins"], True)
+
+    def test_a_booking_that_became_doubtful_counts_once_categorised_again(self):
+        first = ing_row("02.12.2026", "-1,00", "", "eins")
+        self.write("a.csv", first)
+        self.categorise("eins", "Freizeit")
+        self.write("a.csv", first, ing_row("02.12.2026", "-1,00", "", "zwei"))
+
+        self.categorise("eins", "Wohnen")
+
+        self.assertEqual(self.decisions(), [("eins", True, "Wohnen")])
+
+    def test_confirming_and_excluding_keep_the_category(self):
+        self.write("a.csv", ing_row("02.12.2026", "-1,00", "", "eins"))
+        self.categorise("eins", "Freizeit")
+        token = self.token_of("eins")
+
+        for command, counts in ((Exclude(token), False), (Confirm(token), True)):
+            with self.subTest(counts=counts):
+                self.household.apply(command)
+
+                self.assertEqual(self.decisions(), [("eins", counts, "Freizeit")])
 
     def test_something_that_is_no_category_is_refused(self):
         self.write("a.csv", ing_row("02.12.2026", "-1,00", "Kiosk", "Kauf"))
