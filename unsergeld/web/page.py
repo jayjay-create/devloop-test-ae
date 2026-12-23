@@ -22,6 +22,8 @@ _MONTHS = (
     "Dezember",
 )
 
+_MARK = '<small class="doubt">● bitte bestätigen</small>'
+
 _STYLE = """
 :root{color-scheme:light dark;--bg:#faf9f5;--soft:#f0eee6;--ink:#141413;--mute:#6b6a63;
 --line:#e3e0d5;--warn:#a96a0f;--warnbg:#f6e7c8;
@@ -59,14 +61,32 @@ summary{cursor:pointer;color:var(--mute)}
 ul{list-style:none;margin:12px 0 0;padding:0}
 li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 24px;padding:10px 0}
 /* The amount moves below before a word of the name has to break. */
-li span:first-child{flex:1 1 0;max-width:100%;overflow-wrap:break-word}
-li span:last-child{white-space:nowrap;margin-left:auto}
+li>span:first-child{flex:1 1 0;max-width:100%;overflow-wrap:break-word}
+li>span:nth-child(2){white-space:nowrap;margin-left:auto}
+li form{flex-basis:100%;margin-top:6px}
 small{display:block;color:var(--mute);font-size:15px}
 .more{margin-top:48px}
 .notice{background:var(--warnbg);border-radius:20px;
 padding:20px 28px;margin-bottom:48px}
 .notice b{color:var(--warn)}
 h2{font-size:30px;text-align:center;margin-top:48px}
+.asks h2{text-align:left;margin:88px 0 20px}
+.ask{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;
+gap:12px 24px;background:var(--soft);border-radius:20px;
+padding:24px 28px;margin-bottom:14px}
+.ask p{margin:0;min-width:0}
+.amount{white-space:nowrap}
+.why{display:block;color:var(--mute)}
+.answers{display:flex;flex-wrap:wrap;gap:8px}
+button{font:inherit;color:inherit;background:var(--soft);border:1px solid var(--line);
+border-radius:999px;padding:7px 18px;cursor:pointer}
+.ask button{background:var(--bg)}
+button:focus-visible,textarea:focus-visible{outline:3px solid var(--warn);
+outline-offset:2px}
+.doubt{color:var(--warn)}
+label{display:block;margin:16px 0}
+textarea{display:block;width:100%;font:inherit;color:inherit;background:var(--soft);
+border:1px solid var(--line);border-radius:12px;padding:10px 14px}
 """
 
 
@@ -112,11 +132,15 @@ def _month_choice(view: View, today: date) -> str:
     return f'<nav aria-label="Monat">{" ".join(parts)}</nav>'
 
 
+def _name_of(entry: Entry) -> str:
+    return escape(entry.booking.counterparty) or "ohne Namen"
+
+
 def _entries(entries: tuple[Entry, ...], sign: int) -> str:
     items = "".join(
-        "<li><span>"
-        f"{escape(entry.booking.counterparty) or 'ohne Namen'}"
+        f"<li><span>{_name_of(entry)}"
         f"<small>{entry.booking.booked:%d.%m.} {escape(entry.booking.purpose)}</small>"
+        f"{_MARK if entry.doubts else ''}"
         f"</span><span>{_euros(sign * entry.booking.amount)}</span></li>"
         for entry in entries
     )
@@ -149,18 +173,111 @@ def _figures(view: View, today: date) -> str:
     if view.month not in view.months:
         return f"<h2>Im {_name(view.month)} gibt es keine Buchungen.</h2>"
     so_far = "bisher " if view.month == Month.of(today) else ""
-    income = ""
-    if view.income:
-        income = (
-            f'<details class="more"><summary>Einnahmen ({len(view.income)})</summary>'
-            f"{_entries(view.income, 1)}</details>"
-        )
     return (
         f'<section class="hero">{_total(view.total_spent)}'
         f"<p>{so_far}ausgegeben im {_name(view.month)}.</p></section>"
         f"{_categories(view.categories)}"
-        f"{income}"
     )
+
+
+def _button(action: str, label: str, token: str, month: Month, csrf: str) -> str:
+    return (
+        f'<form method="post" action="{action}">{_hidden(csrf, month)}'
+        f'<input type="hidden" name="token" value="{token}">'
+        f"<button>{label}</button></form>"
+    )
+
+
+def _hidden(csrf: str, month: Month) -> str:
+    """What every form carries: the proof it is ours and the month to return to."""
+    return (
+        f'<input type="hidden" name="csrf" value="{csrf}">'
+        f'<input type="hidden" name="monat" value="{month.year:04}-{month.month:02}">'
+    )
+
+
+def _question(entry: Entry) -> tuple[str, str, str]:
+    """The question, the label that counts the booking and the one that does not."""
+    between = "transfer_tie" in entry.doubts or "own_name" in entry.doubts
+    if "similar" not in entry.doubts:
+        kind = "Ausgabe" if entry.booking.amount < 0 else "Einnahme"
+        question = "Ist das Geld zwischen euren Konten?"
+        return question, f"Nein, {kind}", "Ja, Umbuchung"
+    if between:
+        question = "Zwischen euren Konten oder doppelt gebucht?"
+        return question, "Zählt", "Zählt nicht"
+    question = "ein zweites Mal mit anderem Zweck. Doppelt?"
+    return question, "Echt, zählt", "Doppelt, zählt nicht"
+
+
+def _card(entry: Entry, view: View, today: date, csrf: str) -> str:
+    booking = entry.booking
+    question, counts, does_not = _question(entry)
+    day = f"{booking.booked:%d.%m.}"
+    if booking.booked.year != today.year:
+        day += f"{booking.booked.year}"
+    purpose = f" „{escape(booking.purpose)}“" if booking.purpose else ""
+    side = "an" if booking.amount < 0 else "von"
+    confirm = _button("/confirm", counts, entry.token, view.month, csrf)
+    exclude = _button("/exclude", does_not, entry.token, view.month, csrf)
+    # A question about money between accounts has the answer that says so first.
+    answers = (confirm, exclude) if "similar" in entry.doubts else (exclude, confirm)
+    return (
+        '<article class="ask"><p>'
+        f'<b><span class="amount">{_euros(abs(booking.amount))}</span> '
+        f"<span>{side} {_name_of(entry)}</span></b>"
+        f'<span class="why">{day}{purpose}: {question}</span></p>'
+        f'<div class="answers">{"".join(answers)}</div></article>'
+    )
+
+
+def _asks(view: View, today: date, csrf: str) -> str:
+    if not view.to_confirm:
+        return ""
+    cards = "".join(_card(entry, view, today, csrf) for entry in view.to_confirm)
+    return f'<section class="asks"><h2>Bitte kurz bestätigen</h2>{cards}</section>'
+
+
+def _fold(summary: str, content: str) -> str:
+    return f'<details class="more"><summary>{summary}</summary>{content}</details>'
+
+
+def _income(view: View) -> str:
+    if not view.income:
+        return ""
+    return _fold(f"Einnahmen ({len(view.income)})", _entries(view.income, 1))
+
+
+_KINDS = {"transfer": "Umbuchung", "excluded": "ausgeschlossen"}
+
+
+def _not_counted(view: View, csrf: str) -> str:
+    if not view.not_counted:
+        return ""
+    items = "".join(
+        f"<li><span>{_name_of(entry)}<small>{entry.booking.booked:%d.%m.} "
+        f"{escape(entry.booking.purpose)} · {_KINDS[entry.kind]}</small></span>"
+        f"<span>{_euros(entry.booking.amount)}</span>"
+        f"{_button('/confirm', 'Doch mitzählen', entry.token, view.month, csrf)}</li>"
+        for entry in view.not_counted
+    )
+    return _fold(f"Nicht gezählt ({len(view.not_counted)})", f"<ul>{items}</ul>")
+
+
+def _area(name: str, label: str, lines: tuple[str, ...]) -> str:
+    # A browser drops one line break right behind the opening tag.
+    text = escape("\n".join(lines))
+    return f'<label>{label}<textarea name="{name}" rows="3">\n{text}</textarea></label>'
+
+
+def _settings(view: View, csrf: str) -> str:
+    form = (
+        f'<form method="post" action="/own">{_hidden(csrf, view.month)}'
+        f"{_area('ibans', 'Eigene IBANs, eine je Zeile', view.own_ibans)}"
+        f"{_area('names', 'Eigene Namen, einer je Zeile', view.own_names)}"
+        "<button>Speichern</button></form>"
+    )
+    return _fold("Einstellungen", form)
 
 
 def _unread(view: View) -> str:
@@ -176,17 +293,29 @@ def _unread(view: View) -> str:
     )
 
 
-def render(view: View | None, today: date, message: str = "") -> str:
+def _notice(message: str) -> str:
+    return f'<div class="notice"><b>{escape(message)}</b></div>' if message else ""
+
+
+def render(view: View | None, today: date, message: str = "", csrf: str = "") -> str:
     """Without a view the page holds the message only."""
-    notice = f'<div class="notice"><b>{escape(message)}</b></div>' if message else ""
     choice = body = ""
-    if view is not None:
+    if view is not None and view.data_error:
+        body = _notice(view.data_error) + _unread(view)
+    elif view is not None:
         choice = _month_choice(view, today)
-        body = _unread(view) + _figures(view, today)
+        body = (
+            _unread(view)
+            + _figures(view, today)
+            + _asks(view, today, csrf)
+            + _income(view)
+            + _not_counted(view, csrf)
+            + _settings(view, csrf)
+        )
     return (
         '<!doctype html>\n<html lang="de">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
         f"<title>Unser Geld</title>\n<style>{_STYLE}</style>\n</head>\n<body>\n<main>\n"
-        f"<header><b>Unser Geld</b>{choice}</header>\n{notice}{body}\n"
+        f"<header><b>Unser Geld</b>{choice}</header>\n{_notice(message)}{body}\n"
         "</main>\n</body>\n</html>\n"
     )

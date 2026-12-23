@@ -1,16 +1,18 @@
 """HTTP on 127.0.0.1, with the checks every request has to pass."""
 
 import re
+import secrets
 from collections.abc import Callable
 from datetime import date
 from functools import partial
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlencode
 
 from unsergeld.app import Household
-from unsergeld.model import Month
+from unsergeld.german import InputError
+from unsergeld.model import Command, Confirm, Exclude, Month, SetOwn
 from unsergeld.web.page import render
 
 _HEADERS = {
@@ -21,6 +23,26 @@ _HEADERS = {
     "Content-Type": "text/html; charset=utf-8",
 }
 _MONTH = re.compile(r"([0-9]{4})-(0[1-9]|1[0-2])")
+
+
+_MAX_BODY = 65536
+_LENGTH = re.compile(r"[0-9]{1,9}")
+
+
+def _field(fields: dict[str, list[str]], name: str) -> str:
+    return fields.get(name, [""])[0]
+
+
+def _lines(fields: dict[str, list[str]], name: str) -> tuple[str, ...]:
+    return tuple(_field(fields, name).splitlines())
+
+
+# What the form sent to each address asks for.
+_COMMANDS: dict[str, Callable[[dict[str, list[str]]], Command]] = {
+    "/confirm": lambda fields: Confirm(_field(fields, "token")),
+    "/exclude": lambda fields: Exclude(_field(fields, "token")),
+    "/own": lambda fields: SetOwn(_lines(fields, "ibans"), _lines(fields, "names")),
+}
 
 
 def _month(query: str) -> Month | None:
@@ -38,10 +60,15 @@ class _Handler(BaseHTTPRequestHandler):
     timeout = 30
 
     def __init__(
-        self, household: Household, today: Callable[[], date], *args: Any
+        self,
+        household: Household,
+        today: Callable[[], date],
+        csrf: str,
+        *args: Any,
     ) -> None:
         self._household = household
         self._today = today
+        self._csrf = csrf
         # The base class handles the request inside its constructor.
         super().__init__(*args)
 
@@ -73,12 +100,51 @@ class _Handler(BaseHTTPRequestHandler):
             month = _month(query)
         except ValueError:
             status, message = HTTPStatus.BAD_REQUEST, "Ungültiger Monat"
+        self._show(status, month, message)
+
+    def do_POST(self) -> None:
+        if self.path not in _COMMANDS:
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        lengths = self.headers.get_all("Content-Length", [])
+        if len(lengths) != 1 or not _LENGTH.fullmatch(lengths[0]):
+            self.send_error(HTTPStatus.LENGTH_REQUIRED)
+            return
+        if int(lengths[0]) > _MAX_BODY:
+            self.send_error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+            return
+        # Read before any refusal: unread bytes would cut the answer off.
+        body = self.rfile.read(int(lengths[0])).decode("ascii", "replace")
+        fields = parse_qs(body, keep_blank_values=True)
+        # Both keep a foreign web page from changing anything through the browser.
+        own_origin = [f"http://{self.headers['Host']}"]
+        if self.headers.get_all("Origin", []) != own_origin or not (
+            secrets.compare_digest(_field(fields, "csrf").encode(), self._csrf.encode())
+        ):
+            self.send_error(HTTPStatus.FORBIDDEN)
+            return
+        try:
+            month = _month(urlencode({"monat": _field(fields, "monat")}))
+        except ValueError:
+            month = None
+        try:
+            self._household.apply(_COMMANDS[self.path](fields))
+        except InputError as error:
+            self._show(HTTPStatus.BAD_REQUEST, month, str(error))
+        except OSError:
+            message = "Die Änderung konnte nicht gespeichert werden"
+            self._show(HTTPStatus.INTERNAL_SERVER_ERROR, month, message)
+        else:
+            back = f"/?monat={month.year:04}-{month.month:02}" if month else "/"
+            self._answer(HTTPStatus.SEE_OTHER, "", {"Location": back})
+
+    def _show(self, status: int, month: Month | None, message: str) -> None:
         try:
             view = self._household.view(month)
         except OSError:
             status = HTTPStatus.INTERNAL_SERVER_ERROR
             view, message = None, "Der Ordner kann nicht gelesen werden"
-        self._answer(status, render(view, self._today(), message))
+        self._answer(status, render(view, self._today(), message, self._csrf))
 
     def send_error(
         self, code: int, message: str | None = None, explain: str | None = None
@@ -91,10 +157,12 @@ class _Handler(BaseHTTPRequestHandler):
     def log_request(self, code: int | str = "-", size: int | str = "-") -> None:
         pass
 
-    def _answer(self, status: int, page: str) -> None:
+    def _answer(
+        self, status: int, page: str, more: dict[str, str] | None = None
+    ) -> None:
         body = page.encode("utf-8", "replace")
         self.send_response(status)
-        for name, value in _HEADERS.items():
+        for name, value in {**_HEADERS, **(more or {})}.items():
             self.send_header(name, value)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -106,5 +174,6 @@ def create_server(
     household: Household, port: int, today: Callable[[], date] = date.today
 ) -> ThreadingHTTPServer:
     """Bound to 127.0.0.1 only; OSError where the port cannot be had."""
-    handler = partial(_Handler, household, today)
+    # New with every start, and on no page but our own.
+    handler = partial(_Handler, household, today, secrets.token_urlsafe(32))
     return ThreadingHTTPServer(("127.0.0.1", port), handler)

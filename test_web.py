@@ -4,8 +4,10 @@ import socket
 import tempfile
 import threading
 import unittest
+import urllib.request
 from datetime import date
 from pathlib import Path
+from urllib.parse import urlencode
 
 from unsergeld.app import Household
 from unsergeld.store import Store
@@ -174,7 +176,8 @@ class ServerTest(unittest.TestCase):
     def test_other_paths_and_methods_are_refused_in_german(self):
         for method, path, status, message in (
             ("GET", "/fremd", 404, "Seite nicht gefunden"),
-            ("POST", "/", 501, "Anfrage abgelehnt"),
+            ("PUT", "/", 501, "Anfrage abgelehnt"),
+            ("POST", "/", 404, "Seite nicht gefunden"),
         ):
             with self.subTest(method=method, path=path):
                 response, body = self.request(path, method)
@@ -205,6 +208,271 @@ class ServerTest(unittest.TestCase):
         page = self.page(status=500)
 
         self.assertIn("Der Ordner kann nicht gelesen werden", page)
+
+    def post(self, path, fields, origin=None, length=None, host=None):
+        """origin and length: None for the right one, "" for no header."""
+        body = urlencode(fields).encode("ascii")
+        host = host or f"127.0.0.1:{self.port}"
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        self.addCleanup(connection.close)
+        connection.putrequest("POST", path, skip_host=True)
+        headers = {
+            "Host": host,
+            "Origin": f"http://{host}" if origin is None else origin,
+            "Content-Length": str(len(body)) if length is None else length,
+        }
+        for name, value in headers.items():
+            if value:
+                connection.putheader(name, value)
+        connection.endheaders(body if length is None else None)
+        response = connection.getresponse()
+        return response, response.read().decode("utf-8")
+
+    def csrf(self):
+        match = re.search(r'name="csrf" value="([^"]+)"', self.page())
+        return match[1] if match else ""
+
+    def data(self):
+        path = self.folder / "unser-geld.json"
+        return path.read_bytes() if path.exists() else None
+
+    def card_token(self, card=0):
+        tokens = re.findall(r'name="token" value="([0-9a-f]{64})"', self.page())
+        return tokens[2 * card] if len(tokens) > 2 * card else ""
+
+    def doubtful(self):
+        """Two bookings that wait to be confirmed."""
+        self.write(
+            "a.csv",
+            row("02.12.2026", "-8,40", "Bäckerei Beispiel", "Brot"),
+            row("02.12.2026", "-8,40", "Bäckerei Beispiel", "Kuchen"),
+        )
+
+    def answers(self):
+        """Where each button of the cards leads, in the order they stand in."""
+        cards = self.page().split('<article class="ask">')[1:]
+        form = r'action="(/[a-z]+)".*?<button>(.*?)</button>'
+        return [re.findall(form, card.partition("</article>")[0]) for card in cards]
+
+    def test_a_card_asks_about_each_doubtful_booking(self):
+        self.doubtful()
+
+        page = self.page()
+
+        self.assertIn("<h2>Bitte kurz bestätigen</h2>", page)
+        self.assertLess(page.index('class="categories"'), page.index("Bitte kurz"))
+        self.assertEqual(page.count('class="ask"'), 2)
+        self.assertEqual(page.count("8,40 €</span> <span>an Bäckerei Beispiel"), 2)
+        self.assertIn(
+            "02.12. „Brot“: ein zweites Mal mit anderem Zweck. Doppelt?", page
+        )
+        similar = [("/confirm", "Echt, zählt"), ("/exclude", "Doppelt, zählt nicht")]
+        self.assertEqual(self.answers(), [similar] * 2)
+        self.assertEqual(page.count("● bitte bestätigen"), 2)
+
+    def test_a_card_about_a_transfer_words_both_answers(self):
+        self.write("a.csv", row("18.11.2026", "-300,00", "Alex Muster", "Geld"))
+        self.write("b.csv", row("19.11.2026", "20,00", "Alex Muster", "Zurück"))
+        self.post("/own", {"csrf": self.csrf(), "names": "Alex Muster"})
+
+        page = self.page()
+
+        self.assertIn("300,00 €</span> <span>an Alex Muster", page)
+        self.assertIn("20,00 €</span> <span>von Alex Muster", page)
+        self.assertIn("18.11. „Geld“: Ist das Geld zwischen euren Konten?", page)
+        transfer = ("/exclude", "Ja, Umbuchung")
+        self.assertEqual(
+            self.answers(),
+            [
+                [transfer, ("/confirm", "Nein, Einnahme")],
+                [transfer, ("/confirm", "Nein, Ausgabe")],
+            ],
+        )
+
+    def test_a_card_with_both_doubts_asks_both(self):
+        self.write(
+            "a.csv",
+            row("18.11.2025", "-3,00", "Alex Muster", "eins"),
+            row("18.11.2025", "-3,00", "Alex Muster", ""),
+        )
+        self.post("/own", {"csrf": self.csrf(), "names": "Alex Muster"})
+
+        page = self.page()
+
+        question = "Zwischen euren Konten oder doppelt gebucht?"
+        self.assertIn(f"18.11.2025 „eins“: {question}", page)
+        self.assertIn(f"18.11.2025: {question}", page)
+        both = [("/confirm", "Zählt"), ("/exclude", "Zählt nicht")]
+        self.assertEqual(self.answers(), [both] * 2)
+
+    def test_without_a_doubt_nothing_is_asked(self):
+        self.write("a.csv", row("02.12.2026", "-1,00"))
+
+        page = self.page()
+
+        self.assertNotIn("Bitte kurz", page)
+        self.assertNotIn("bestätigen", page)
+        self.assertNotIn("Nicht gezählt", page)
+
+    def test_a_doubtful_booking_is_confirmed(self):
+        self.doubtful()
+        form = {"csrf": self.csrf(), "token": self.card_token(), "monat": "2026-12"}
+
+        response, _ = self.post("/confirm", form)
+
+        self.assertEqual(response.status, 303)
+        self.assertEqual(response.headers["Location"], "/?monat=2026-12")
+        self.assertEqual(self.page().count('class="ask"'), 1)
+
+    def test_an_excluded_booking_is_listed_and_taken_back(self):
+        self.doubtful()
+        csrf = self.csrf()
+        token = self.card_token()
+
+        self.post("/exclude", {"csrf": csrf, "token": token})
+
+        page = self.page()
+        self.assertIn('<div class="big">8 €</div>', page)
+        left = page[page.index("Nicht gezählt (1)") :]
+        self.assertIn("ausgeschlossen", left)
+        self.assertIn("-8,40 €", left)
+        self.assertIn('action="/confirm"', left)
+        self.assertIn(token, left)
+        self.assertIn(">Doch mitzählen</button>", left)
+
+        self.post("/confirm", {"csrf": csrf, "token": token})
+
+        page = self.page()
+        self.assertIn('<div class="big">17 €</div>', page)
+        self.assertNotIn("Nicht gezählt", page)
+
+    def test_the_settings_show_what_is_stored(self):
+        names = "Erika Muster\r\n</textarea><b>"
+        response, _ = self.post(
+            "/own",
+            {
+                "csrf": self.csrf(),
+                "ibans": "de00 0000 0000 0000 0000 00",
+                "names": names,
+            },
+        )
+
+        self.assertEqual(response.status, 303)
+        self.assertEqual(response.headers["Location"], "/")
+        page = self.page()
+        settings = page[page.index("<summary>Einstellungen</summary>") :]
+        self.assertIn(">\nDE00000000000000000000</textarea>", settings)
+        self.assertIn(
+            ">\nErika Muster\n&lt;/textarea&gt;&lt;b&gt;</textarea>", settings
+        )
+
+    def test_a_change_is_taken_from_localhost_too(self):
+        response, _ = self.post(
+            "/own",
+            {"csrf": self.csrf(), "names": "Erika Muster"},
+            host=f"localhost:{self.port}",
+        )
+
+        self.assertEqual(response.status, 303)
+        self.assertIsNotNone(self.data())
+
+    def test_only_a_month_is_followed_back(self):
+        for month in ("2026-13", "//example.org", "2026-12\r\nX: y"):
+            with self.subTest(month=month):
+                form = {"csrf": self.csrf(), "monat": month}
+
+                response, _ = self.post("/own", form)
+
+                self.assertEqual(response.headers["Location"], "/")
+
+    def assert_refused(self, status, fields, **request):
+        self.doubtful()
+        for path in ("/confirm", "/exclude", "/own"):
+            with self.subTest(path=path, **request):
+                form = {"token": self.card_token(), "names": "Fremd", **fields}
+
+                response, body = self.post(path, form, **request)
+
+                self.assertEqual(response.status, status)
+                self.assertIn("Anfrage abgelehnt", body)
+                self.assertIsNone(self.data())
+
+    def test_a_post_with_a_foreign_origin_changes_nothing(self):
+        for origin in (
+            "",
+            "null",
+            "http://example.org",
+            f"https://127.0.0.1:{self.port}",
+            f"http://127.0.0.1:{self.port + 1}",
+            f"http://localhost:{self.port}",
+        ):
+            with self.subTest(origin=origin):
+                self.assert_refused(403, {"csrf": self.csrf()}, origin=origin)
+
+    def test_a_post_without_the_token_changes_nothing(self):
+        for fields in ({}, {"csrf": ""}, {"csrf": "falsch"}, {"csrf": "ä"}):
+            with self.subTest(fields=fields):
+                self.assert_refused(403, fields)
+
+    def test_a_post_of_no_plausible_size_changes_nothing(self):
+        for length, status in (("", 411), ("x", 411), ("-1", 411), ("65537", 413)):
+            with self.subTest(length=length):
+                self.assert_refused(status, {"csrf": self.csrf()}, length=length)
+
+    def test_every_server_has_a_token_of_its_own(self):
+        household = Household(
+            self.folder, Store(self.folder / "unser-geld.json"), today=lambda: TODAY
+        )
+        first = self.csrf()
+        with create_server(household, 0, today=lambda: TODAY) as server:
+            thread = threading.Thread(target=server.handle_request)
+            thread.start()
+            url = f"http://127.0.0.1:{server.server_address[1]}/"
+            with urllib.request.urlopen(url, timeout=10) as response:  # noqa: S310
+                other = response.read().decode("utf-8")
+            thread.join()
+
+        self.assertGreaterEqual(len(first), 32)
+        self.assertNotIn(first, other)
+
+    def test_a_booking_that_is_gone_is_reported(self):
+        response, body = self.post("/confirm", {"csrf": self.csrf(), "token": "0" * 64})
+
+        self.assertEqual(response.status, 400)
+        self.assertIn("Buchung nicht mehr vorhanden", body)
+        self.assertIn("Unser Geld", body)
+
+    def test_something_that_is_no_iban_is_reported(self):
+        response, body = self.post("/own", {"csrf": self.csrf(), "ibans": "<i>"})
+
+        self.assertEqual(response.status, 400)
+        self.assertIn("Keine IBAN: &lt;i&gt;", body)
+        self.assertIsNone(self.data())
+
+    def test_a_damaged_data_file_is_reported_without_figures(self):
+        self.doubtful()
+        csrf = self.csrf()
+        (self.folder / "unser-geld.json").write_bytes(b"{")
+
+        page = self.page()
+
+        self.assertIn("unser-geld.json ist beschädigt", page)
+        for part in ('class="big"', 'class="ask"', "Einstellungen", "<nav", "Bäckerei"):
+            self.assertNotIn(part, page)
+        response, body = self.post("/own", {"csrf": csrf, "names": "Erika"})
+        self.assertEqual(response.status, 400)
+        self.assertIn("unser-geld.json ist beschädigt", body)
+        self.assertEqual(self.data(), b"{")
+
+    def test_a_change_that_cannot_be_saved_is_reported(self):
+        csrf = self.csrf()
+        self.folder.chmod(0o500)
+        self.addCleanup(self.folder.chmod, 0o700)
+
+        response, body = self.post("/own", {"csrf": csrf, "names": "Erika"})
+
+        self.assertEqual(response.status, 500)
+        self.assertIn("Die Änderung konnte nicht gespeichert werden", body)
 
 
 if __name__ == "__main__":
