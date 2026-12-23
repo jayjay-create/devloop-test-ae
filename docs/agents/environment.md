@@ -8,6 +8,9 @@ The program needs Python 3 and nothing else. No services have to be started.
   folder; `FOLDER` holds the CSV exports and lies outside the project (invented
   ones are in `beispiele/`). It serves on 127.0.0.1, port 8765 by default, until
   Ctrl+C.
+- The page writes what you enter on it into `FOLDER/unser-geld.json`, so use a
+  copy of `beispiele/` as `FOLDER` when trying it out. Deleting that file takes
+  every entry back.
 - Unit tests: `python3 -m unittest`
 - Browser test: `.venv/bin/python -B -m unittest e2e/test_page.py`
 - Once after cloning, for the checks: `make setup` installs `ruff`, `mypy` and
