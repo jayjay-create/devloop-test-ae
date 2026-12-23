@@ -20,7 +20,8 @@ PROJECT = Path(__file__).parent.parent
 LARGE = (
     "Buchung;Wertstellungsdatum;Auftraggeber/Empfänger;Buchungstext;"
     "Verwendungszweck;Betrag;Währung\r\n"
-    "02.12.2026;02.12.2026;Beispielbank;Lastschrift;Kauf;-9.998.995,30;EUR\r\n"
+    "02.12.2026;02.12.2026;Beispielbank;Lastschrift;Kauf;-9.997.760,80;EUR\r\n"
+    "02.12.2026;02.12.2026;Haftpflichtversicherung AG;Lastschrift;Beitrag;-1.234,50;EUR\r\n"
     "03.12.2026;03.12.2026;Erika Muster;Gutschrift;Erlös;9.998.995,30;EUR\r\n"
 )
 
@@ -42,7 +43,7 @@ BROKEN = """() => {
       }
     }
   };
-  check("header b, h2, h3, summary, .hero p", false);
+  check("header b, h2, h3, summary, .hero p, li > span:first-child", false);
   check(".big, .sum, li > span:last-child, nav a, nav span", true);
   return broken;
 }"""

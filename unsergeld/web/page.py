@@ -56,8 +56,10 @@ align-items:baseline;padding:30px 0;border-bottom:1px solid var(--line)}
 .row details{flex-basis:100%}
 summary{cursor:pointer;color:var(--mute)}
 ul{list-style:none;margin:12px 0 0;padding:0}
-li{display:flex;justify-content:space-between;gap:24px;padding:10px 0}
-li span:last-child{white-space:nowrap}
+li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 24px;padding:10px 0}
+/* The amount moves below before a word of the name has to break. */
+li span:first-child{flex:1 1 0;max-width:100%;overflow-wrap:break-word}
+li span:last-child{white-space:nowrap;margin-left:auto}
 small{display:block;color:var(--mute);font-size:15px}
 .more{margin-top:48px}
 .notice{background:var(--warnbg);border-radius:20px;
