@@ -184,6 +184,25 @@ class PageTest(unittest.TestCase):
                 "background-color", "rgb(176, 57, 31)"
             )
             self.assertEqual(complaints, [])
+
+            # November spends 922 euros: over, nearly used up, in order.
+            for budget, words, sentence, colour in (
+                ("900", "▲ 22 € über Budget", "über dem Budget", "176, 57, 31"),
+                ("1000", "● fast aufgebraucht", "knapp", "169, 106, 15"),
+                ("2000", "✓ in Ordnung", "alles in Ordnung", "86, 112, 63"),
+            ):
+                with self.subTest(budget=budget):
+                    if not field.is_visible():
+                        page.get_by_text("Einstellungen").click()
+                    field.fill(budget)
+                    field.press("Enter")
+                    for selector, text in (
+                        (".row .state", words),
+                        (".hero .state", sentence),
+                    ):
+                        said = page.locator(selector)
+                        expect(said).to_contain_text(text)
+                        expect(said).to_have_css("color", f"rgb({colour})")
             browser.close()
 
     def test_nothing_breaks_apart_or_scrolls_sideways_at_320_pixels(self):
@@ -193,13 +212,20 @@ class PageTest(unittest.TestCase):
             json.dumps(
                 {
                     "version": 1,
-                    "rules": [],
-                    # Over, nearly used up and in order, one of seven digits.
+                    "rules": [
+                        {"type": "word", "match": match, "category": category}
+                        for match, category in (
+                            ("Hausverwaltung Beispiel", "Wohnen"),
+                            ("Beispielmarkt GmbH", "Lebensmittel"),
+                        )
+                    ],
+                    # In December over, nearly used up and in order; in November
+                    # nothing is over. One budget has seven digits.
                     "budgets": {
-                        "Wohnen": "9999999.00",
-                        "Lebensmittel": "0.00",
+                        "Wohnen": "1000.00",
+                        "Lebensmittel": "9999999.00",
                         "Freizeit": "50.50",
-                        "Sonstiges": "1.00",
+                        "Sonstiges": "30.00",
                     },
                     "decisions": [],
                     "own": {
@@ -218,6 +244,16 @@ class PageTest(unittest.TestCase):
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             page = browser.new_page(viewport={"width": 320, "height": 800})
+            words = {
+                "over": re.compile(r"^▲ .* über Budget$"),
+                "warning": "● fast aufgebraucht",
+                "ok": "✓ in Ordnung",
+            }
+            shown = {
+                "2026-12": {"over": 1, "warning": 1, "ok": 2},
+                "2026-11": {"over": 0, "warning": 1, "ok": 3},
+                "2026-09": {},
+            }
             # The serif differs between systems. Courier stands for a wide one.
             for font in (None, "Courier New,monospace"):
                 for month in ("2026-12", "2026-11", "2026-09"):
@@ -228,6 +264,13 @@ class PageTest(unittest.TestCase):
                         for summary in page.locator("summary").all():
                             summary.click()
 
+                        for state, count in shown[month].items():
+                            said = page.locator(f".row.{state} .state")
+                            expect(said).to_have_text([words[state]] * count)
+                        if month == "2026-11":
+                            expect(page.locator(".hero.warning .state")).to_have_text(
+                                re.compile(r"^Wohnen (wird|wurde) knapp\.$")
+                            )
                         expect(page.locator(".ask")).to_have_count(6)
                         not_counted = 2 if month == "2026-12" else 0
                         left_out = page.locator('li form[action="/confirm"]')

@@ -1327,6 +1327,28 @@ class BudgetTest(CategoryCase):
 
         self.assertEqual((view.month, view.days_left), (Month(2026, 12), 0))
 
+    def test_a_used_up_budget_of_nothing_stands_first(self):
+        self.budget("Wohnen", "10")
+        self.budget("Freizeit", "0")
+        self.write(
+            "a.csv",
+            ing_row("02.12.2026", "-100,00", "", "Haus"),
+            ing_row("03.12.2026", "-0,01", "", "Kino"),
+        )
+        self.categorise("Haus", "Wohnen")
+        self.categorise("Kino", "Freizeit")
+
+        names = [each.name for each in self.household.view().categories]
+
+        self.assertEqual(names[:2], ["Freizeit", "Wohnen"])
+
+    def test_a_budget_of_minus_nothing_is_kept_without_its_sign(self):
+        self.budget("Wohnen", "-0")
+
+        kept = json.loads((self.folder / "unser-geld.json").read_bytes())
+
+        self.assertEqual(kept["budgets"], {"Wohnen": "0"})
+
     def test_over_comes_first_then_warning_each_by_percentage(self):
         # Neither the euros spent nor those above the budget give the same order.
         for category, budget, spent in (

@@ -127,8 +127,8 @@ def _total(amount: Decimal) -> str:
 
 
 def _big(text: str) -> str:
-    # Up to seven characters fit a phone at full size.
-    length = f' style="--chars:{len(text)}"' if len(text) > 7 else ""
+    # Up to six characters fit 320 px at full size, also in a wide serif.
+    length = f' style="--chars:{len(text)}"' if len(text) > 6 else ""
     return f'<div class="big"{length}>{text}</div>'
 
 
