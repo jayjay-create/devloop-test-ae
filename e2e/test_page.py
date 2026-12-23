@@ -21,7 +21,7 @@ class PageTest(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         shutil.copytree(PROJECT / "beispiele", temporary.name, dirs_exist_ok=True)
-        server = subprocess.Popen(  # noqa: RUF100, S603 - our own program
+        server = subprocess.Popen(  # noqa: S603 - our own program
             [sys.executable, "-B", "-m", "unsergeld", temporary.name, "--port", "0"],
             stdout=subprocess.PIPE,
             encoding="utf-8",

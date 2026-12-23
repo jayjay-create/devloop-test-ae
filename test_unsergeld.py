@@ -11,7 +11,7 @@ USAGE = "Aufruf: python3 -m unsergeld ORDNER [--port N]\n"
 
 
 def run_program(*arguments):
-    return subprocess.run(  # noqa: RUF100, S603 - our own program
+    return subprocess.run(  # noqa: S603 - our own program
         [sys.executable, "-B", "-m", "unsergeld", *arguments],
         capture_output=True,
         check=False,
@@ -31,7 +31,7 @@ class CommandTest(unittest.TestCase):
         self.assertEqual((run.stderr, run.stdout, run.returncode), (message, "", code))
 
     def test_it_prints_the_url_and_serves_on_it(self):
-        process = subprocess.Popen(  # noqa: RUF100, S603 - our own program
+        process = subprocess.Popen(  # noqa: S603 - our own program
             [sys.executable, "-B", "-m", "unsergeld", self.folder, "--port", "0"],
             stdout=subprocess.PIPE,
             encoding="utf-8",
@@ -43,7 +43,7 @@ class CommandTest(unittest.TestCase):
         url = process.stdout.readline().strip()
 
         self.assertRegex(url, r"^http://127\.0\.0\.1:[1-9][0-9]*/$")
-        with urllib.request.urlopen(url, timeout=10) as response:  # noqa: RUF100, S310 - the address it printed
+        with urllib.request.urlopen(url, timeout=10) as response:  # noqa: S310 - the address it printed
             self.assertIn("Unser Geld", response.read().decode("utf-8"))
 
     def test_a_folder_that_does_not_exist_ends_with_a_message(self):
