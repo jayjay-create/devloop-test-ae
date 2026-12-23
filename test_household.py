@@ -10,7 +10,7 @@ from pathlib import Path
 
 from unsergeld.app import Household
 from unsergeld.german import InputError
-from unsergeld.model import Categorise, Confirm, Exclude, Month, SetOwn
+from unsergeld.model import INCOME, Categorise, Confirm, Exclude, Month, SetOwn
 from unsergeld.store import Store
 
 ING_HEADER = (
@@ -884,6 +884,44 @@ class CategoriseTest(CategoryCase):
         ):
             with self.subTest(name=name, text=text):
                 self.assertIs(self.moved(name, purpose=text), matched)
+
+    def income(self):
+        return sorted(e.booking.purpose for e in self.household.view().income)
+
+    def test_a_refund_turned_into_income_drops_every_rule_that_matches_it(self):
+        self.write(
+            "a.csv",
+            ing_row("01.12.2026", "-1,00", "Beispiel AG", "Kantine"),
+            ing_row("02.12.2026", "-2,00", "Firma", "Essen"),
+            ing_row("03.12.2026", "-4,00", "Kino", "Karten"),
+            ing_row("04.12.2026", "100,00", "Beispiel AG", "Gehalt Firma"),
+            ing_row("05.12.2026", "200,00", "Beispiel AG", "Praemie"),
+        )
+        self.categorise("Kantine", "Lebensmittel")  # matches by counterparty
+        self.categorise("Essen", "Freizeit")  # matches the salary by its purpose
+        self.categorise("Karten", "Freizeit")
+        self.assertEqual(self.income(), [])
+
+        self.categorise("Gehalt Firma", INCOME)
+
+        self.assertEqual(self.income(), ["Gehalt Firma", "Praemie"])
+        self.assertEqual(self.rules(), [("Kino", "Freizeit")])
+
+    def test_a_refund_of_its_own_turned_into_income_loses_its_category(self):
+        self.write("a.csv", ing_row("04.12.2026", "4,00", "", "Bareinzahlung"))
+        self.categorise("Bareinzahlung", "Freizeit")
+
+        self.categorise("Bareinzahlung", INCOME)
+
+        self.assertEqual(self.income(), ["Bareinzahlung"])
+        data = json.loads((self.folder / "unser-geld.json").read_bytes())
+        self.assertEqual([said["category"] for said in data["decisions"]], [None])
+
+    def test_money_that_went_out_is_never_income(self):
+        self.write("a.csv", ing_row("04.12.2026", "-4,00", "Kino", "Karten"))
+
+        with self.assertRaisesRegex(InputError, "Keine Kategorie"):
+            self.categorise("Karten", INCOME)
 
     def rules(self):
         data = json.loads((self.folder / "unser-geld.json").read_bytes())

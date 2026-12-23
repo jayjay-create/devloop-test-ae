@@ -7,6 +7,8 @@ from typing import NamedTuple
 
 # The order the page shows them in where nothing else decides.
 CATEGORIES = ("Wohnen", "Lebensmittel", "Mobilität", "Freizeit", "Sonstiges")
+# What a refund is put into to be income again: no category.
+INCOME = "Einnahme"
 
 
 class Month(NamedTuple):

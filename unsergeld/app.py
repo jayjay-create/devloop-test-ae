@@ -11,12 +11,13 @@ from pathlib import Path
 from unsergeld.banks import BANKS, Bank
 from unsergeld.core.iban import normalise_iban
 from unsergeld.core.merge import merge
-from unsergeld.core.rules import categorise
+from unsergeld.core.rules import categorise, matches
 from unsergeld.core.summary import summarise
 from unsergeld.core.transfers import classify_transfers
 from unsergeld.german import InputError
 from unsergeld.model import (
     CATEGORIES,
+    INCOME,
     BookingKey,
     Categorise,
     Command,
@@ -74,6 +75,18 @@ def _put(data: Data, decision: Decision) -> Data:
     decisions = {said.booking: said for said in data.decisions}
     decisions[decision.booking] = decision
     return replace(data, decisions=tuple(decisions.values()))
+
+
+def _as_income(data: Data, key: BookingKey, entry: Entry) -> Data:
+    """Takes away whatever makes incoming money a refund."""
+    before = _said(data, key)
+    counts = True if entry.doubts else before.counts
+    after = replace(before, counts=counts, category=None)
+    if after != before:
+        data = _put(data, after)
+    # Every one, or an older rule would take over from a newer one.
+    kept = (rule for rule in data.rules if not matches(entry.booking, rule))
+    return replace(data, rules=tuple(kept))
 
 
 def _evaluate(statements: Sequence[Statement], data: Data) -> list[tuple[Keyed, Entry]]:
@@ -134,9 +147,13 @@ class Household:
     def _categorise(self, data: Data, wanted: str, category: str) -> Data:
         if not category:
             raise InputError("Bitte eine Kategorie wählen")
-        if category not in CATEGORIES:
+        if category not in (*CATEGORIES, INCOME):
             raise InputError(f"Keine Kategorie: {category}")
         keyed, entry = self._find(data, wanted)
+        if category == INCOME:
+            if entry.booking.amount < 0:
+                raise InputError(f"Keine Kategorie: {category}")
+            return _as_income(data, keyed.key, entry)
         word = entry.booking.counterparty
         # Without a counterparty there is no word for a rule. And a doubtful
         # booking that a user puts somewhere counts: the doubt is settled.

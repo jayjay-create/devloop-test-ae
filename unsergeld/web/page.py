@@ -6,7 +6,7 @@ from html import escape
 from typing import NamedTuple
 
 from unsergeld.german import format_amount
-from unsergeld.model import CATEGORIES, Category, Entry, Month, View
+from unsergeld.model import CATEGORIES, INCOME, Category, Entry, Month, View
 
 _MONTHS = (
     "Januar",
@@ -161,6 +161,8 @@ def _select(entry: Entry, forms: _Forms) -> str:
     offered = [(name, name) for name in CATEGORIES]
     if entry.category is None:
         offered.insert(0, ("", "Kategorie wählen"))
+    if entry.kind == "refund":
+        offered.append((INCOME, "Einnahme (keine Kategorie)"))
     options = "".join(
         f'<option value="{value}"{" selected" if value == current else ""}>'
         f"{label}</option>"

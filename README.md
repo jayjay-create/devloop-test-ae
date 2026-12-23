@@ -22,7 +22,9 @@ of its category: from then on every booking that names this counterparty as a
 whole word, in the counterparty or the purpose, lands there, past ones included.
 The newest such rule wins. A booking without a counterparty is changed alone.
 Incoming money that a rule matches is a refund and lowers its category; other
-incoming money is not counted until you assign it under "Einnahmen".
+incoming money is not counted until you assign it under "Einnahmen". Choose
+"Einnahme (keine Kategorie)" on a refund to make it income again: every rule
+that matches it is removed, for the spending it sorted as well.
 
 Enter your own IBANs and names under "Einstellungen", so that money moved between
 your accounts does not count. A booking that may be a transfer or a duplicate

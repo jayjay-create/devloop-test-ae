@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from unsergeld.app import Household
+from unsergeld.model import INCOME
 from unsergeld.store import Store
 from unsergeld.web.server import create_server
 
@@ -567,6 +568,33 @@ class ServerTest(unittest.TestCase):
         self.assertIn("02.12. Anteil · Erstattung", row_of)
         self.assertIn("<span>-4,00 €</span>", row_of)
         self.assertNotIn("Einnahmen", page)
+
+    def test_a_refund_is_turned_back_into_income(self):
+        self.write(
+            "a.csv",
+            row("02.12.2026", "-5,00", "Kantine", "Essen"),
+            row("03.12.2026", "100,00", "Erika Muster", "Kantine Rest"),
+        )
+        [(spending, _, _), (income, _, offered)] = self.forms(self.page())
+        self.assertNotIn(INCOME, offered)
+        form = {"csrf": self.csrf(), "token": spending, "category": "Freizeit"}
+        self.post("/categorise", form)
+        page = self.page()
+        offers = {each: said for each, _, said in self.forms(page)}
+        self.assertNotIn(INCOME, offers[spending])
+        self.assertIn(INCOME, offers[income])
+        self.assertIn(">Einnahme (keine Kategorie)</option>", page)
+
+        response, _ = self.post(
+            "/categorise", {**form, "token": income, "category": INCOME}
+        )
+
+        self.assertEqual(response.status, 303)
+        page = self.page()
+        self.assertNotIn("Erstattung", page)
+        self.assertIn("<summary>Einnahmen", page)
+        offers = {each: said for each, _, said in self.forms(page)}
+        self.assertNotIn(INCOME, offers[income])
 
     def test_a_category_that_cannot_be_saved_stays_chosen(self):
         self.write(

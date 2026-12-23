@@ -24,13 +24,18 @@ def _holds(text: str, word: str) -> bool:
     return re.search(pattern, text.casefold()) is not None
 
 
+def matches(booking: Booking, rule: Rule) -> bool:
+    """Whether the rule's word is in the counterparty or the purpose."""
+    return _holds(booking.counterparty, rule.match) or _holds(
+        booking.purpose, rule.match
+    )
+
+
 def _ruled(booking: Booking, rules: Sequence[Rule]) -> str | None:
     """The category a rule puts the booking into."""
     # The newest rule stands last and wins.
     for rule in reversed(rules):
-        if _holds(booking.counterparty, rule.match) or _holds(
-            booking.purpose, rule.match
-        ):
+        if matches(booking, rule):
             return rule.category
     return None
 
