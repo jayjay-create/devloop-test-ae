@@ -12,7 +12,7 @@ def categorise(
     rules: Sequence[Rule],
     decisions: Sequence[Decision],
 ) -> tuple[Entry, ...]:
-    """What no rule matches is "Sonstiges"."""
+    """Outgoing money that no rule matches is "Sonstiges"."""
     said = {each.booking: each for each in decisions}
     return tuple(_entry(each, rules, said.get(each.key)) for each in flagged)
 
