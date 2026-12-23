@@ -10,13 +10,14 @@ from pathlib import Path
 
 from unsergeld.banks import BANKS, Bank
 from unsergeld.core.iban import normalise_iban
-from unsergeld.core.merge import merge, token
+from unsergeld.core.merge import merge
 from unsergeld.core.rules import categorise
 from unsergeld.core.summary import summarise
 from unsergeld.core.transfers import classify_transfers
 from unsergeld.german import InputError
 from unsergeld.model import (
     CATEGORIES,
+    BookingKey,
     Categorise,
     Command,
     Confirm,
@@ -36,7 +37,6 @@ from unsergeld.model import (
 from unsergeld.store import Store
 
 _IBAN = re.compile(r"[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}")
-_GONE = "Buchung nicht mehr vorhanden"
 
 
 def _accounts(statements: Sequence[Statement]) -> set[str]:
@@ -59,6 +59,21 @@ def _own(ibans: tuple[str, ...], names: tuple[str, ...]) -> Own:
         tuple(dict.fromkeys(filter(None, checked))),
         tuple(dict.fromkeys(filter(None, (name.strip() for name in names)))),
     )
+
+
+def _said(data: Data, key: BookingKey) -> Decision:
+    """What the user has said about a booking so far."""
+    for said in data.decisions:
+        if said.booking == key:
+            return said
+    return Decision(key, None, None)
+
+
+def _put(data: Data, decision: Decision) -> Data:
+    """In place of what was said about its booking before."""
+    decisions = {said.booking: said for said in data.decisions}
+    decisions[decision.booking] = decision
+    return replace(data, decisions=tuple(decisions.values()))
 
 
 def _evaluate(statements: Sequence[Statement], data: Data) -> list[tuple[Keyed, Entry]]:
@@ -113,46 +128,38 @@ class Household:
             self._store.save(data)
 
     def _decide(self, data: Data, wanted: str, counts: bool) -> Data:
-        each = self._booking(wanted)
-        decisions = {said.booking: said for said in data.decisions}
-        before = decisions.get(each.key)
-        category = None if before is None else before.category
-        decisions[each.key] = Decision(each.key, counts, category)
-        return replace(data, decisions=tuple(decisions.values()))
+        keyed, _ = self._find(data, wanted)
+        return _put(data, replace(_said(data, keyed.key), counts=counts))
 
     def _categorise(self, data: Data, wanted: str, category: str) -> Data:
         if not category:
             raise InputError("Bitte eine Kategorie wählen")
         if category not in CATEGORIES:
             raise InputError(f"Keine Kategorie: {category}")
-        statements, _ = self._statements()
-        for keyed, entry in _evaluate(statements, data):
-            if entry.token == wanted:
-                break
-        else:
-            raise InputError(_GONE)
+        keyed, entry = self._find(data, wanted)
         word = entry.booking.counterparty
         # Without a counterparty there is no word for a rule. And a doubtful
         # booking that a user puts somewhere counts: the doubt is settled.
         if not word or entry.doubts:
-            decisions = {said.booking: said for said in data.decisions}
-            before = decisions.get(keyed.key) or Decision(keyed.key, None, None)
-            counts = True if entry.doubts else before.counts
-            own = before.category if word else category
-            decisions[keyed.key] = Decision(keyed.key, counts, own)
-            data = replace(data, decisions=tuple(decisions.values()))
+            said = _said(data, keyed.key)
+            if entry.doubts:
+                said = replace(said, counts=True)
+            if not word:
+                said = replace(said, category=category)
+            data = _put(data, said)
         if not word:
             return data
         # Rules ignore case, so an older one for this word may be spelled otherwise.
         kept = (rule for rule in data.rules if rule.match.casefold() != word.casefold())
         return replace(data, rules=(*kept, Rule(word, category)))
 
-    def _booking(self, wanted: str) -> Keyed:
+    def _find(self, data: Data, wanted: str) -> tuple[Keyed, Entry]:
+        """The booking a form names."""
         statements, _ = self._statements()
-        for each in merge(statements):
-            if token(each.key) == wanted:
-                return each
-        raise InputError(_GONE)
+        for keyed, entry in _evaluate(statements, data):
+            if entry.token == wanted:
+                return keyed, entry
+        raise InputError("Buchung nicht mehr vorhanden")
 
     def _statements(self) -> tuple[list[Statement], tuple[UnreadFile, ...]]:
         statements = []
