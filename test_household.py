@@ -621,6 +621,10 @@ class DoubtTest(AccountsCase):
         self.household.apply(Exclude(self.token("Einkauf")))
 
         self.assertEqual(self.spent(), 1)
+        # The one still counted is named apart from the one left out.
+        self.household.apply(Exclude(self.token("Einkauf")))
+
+        self.assertEqual(self.spent(), 0)
 
     def test_a_token_that_matches_nothing_is_refused(self):
         self.overlapping()
