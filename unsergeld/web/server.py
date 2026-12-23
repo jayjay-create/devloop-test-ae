@@ -8,7 +8,7 @@ from functools import partial
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
-from urllib.parse import parse_qs, urlencode
+from urllib.parse import parse_qs
 
 from unsergeld.app import Household
 from unsergeld.german import InputError
@@ -124,7 +124,7 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_error(HTTPStatus.FORBIDDEN)
             return
         try:
-            month = _month(urlencode({"monat": _field(fields, "monat")}))
+            month = _month(body)
         except ValueError:
             month = None
         try:

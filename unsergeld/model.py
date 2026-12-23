@@ -117,8 +117,8 @@ class Entry:
     booking: Booking
     kind: str  # "spending", "income", "transfer" or "excluded"
     category: str | None  # None for what is not spending
-    token: str = ""  # names the booking in forms
-    doubts: tuple[str, ...] = ()  # "similar", "transfer_tie", "own_name"
+    token: str  # names the booking in forms
+    doubts: tuple[str, ...]  # "similar", "transfer_tie", "own_name"
 
 
 @dataclass(frozen=True)
