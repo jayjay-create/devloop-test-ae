@@ -1292,6 +1292,10 @@ class BudgetTest(CategoryCase):
         self.assertEqual(self.household.view().remaining, Decimal(570))
         self.write("b.csv", ing_row("05.12.2026", "-700,00", "Kino", "Mehr"))
         self.assertEqual(self.household.view().remaining, Decimal(-130))
+        # Money that comes back to a budgeted category is left again.
+        self.write("c.csv", ing_row("06.12.2026", "200,00", "Kino", "Zurück"))
+        self.categorise("Zurück", "Freizeit")
+        self.assertEqual(self.household.view().remaining, Decimal(70))
 
     def test_the_days_left_are_those_after_today_in_the_current_month(self):
         for today, month, days in (
@@ -1327,6 +1331,14 @@ class BudgetTest(CategoryCase):
             )
             if category != "Sonstiges":
                 self.categorise(category, category)
+        # Before the money that came back, Mobilität stood at 310 percent.
+        self.write(
+            "Mobilität.csv",
+            ing_row("02.12.2026", "-3.100,00", "", "Mobilität"),
+            ing_row("03.12.2026", "2.000,00", "", "Zurück"),
+        )
+        self.categorise("Mobilität", "Mobilität")
+        self.categorise("Zurück", "Mobilität")
 
         names = [each.name for each in self.household.view().categories]
 
