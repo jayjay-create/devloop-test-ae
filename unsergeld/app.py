@@ -10,19 +10,26 @@ from pathlib import Path
 
 from unsergeld.banks import BANKS, Bank
 from unsergeld.core.iban import normalise_iban
-from unsergeld.core.merge import merge, token
-from unsergeld.core.rules import categorise
+from unsergeld.core.merge import merge
+from unsergeld.core.rules import categorise, matches
 from unsergeld.core.summary import summarise
 from unsergeld.core.transfers import classify_transfers
 from unsergeld.german import InputError
 from unsergeld.model import (
+    CATEGORIES,
+    INCOME,
+    BookingKey,
+    Categorise,
     Command,
     Confirm,
     Data,
     Decision,
+    Entry,
     Exclude,
+    Keyed,
     Month,
     Own,
+    Rule,
     SetOwn,
     Statement,
     UnreadFile,
@@ -55,6 +62,42 @@ def _own(ibans: tuple[str, ...], names: tuple[str, ...]) -> Own:
     )
 
 
+def _said(data: Data, key: BookingKey) -> Decision:
+    """What the user has said about a booking so far."""
+    for said in data.decisions:
+        if said.booking == key:
+            return said
+    return Decision(key, None, None)
+
+
+def _put(data: Data, decision: Decision) -> Data:
+    """In place of what was said about its booking before."""
+    decisions = {said.booking: said for said in data.decisions}
+    decisions[decision.booking] = decision
+    return replace(data, decisions=tuple(decisions.values()))
+
+
+def _as_income(data: Data, key: BookingKey, entry: Entry) -> Data:
+    """Takes away whatever makes incoming money a refund."""
+    before = _said(data, key)
+    counts = True if entry.doubts else before.counts
+    after = replace(before, counts=counts, category=None)
+    if after != before:
+        data = _put(data, after)
+    # Every one, or an older rule would take over from a newer one.
+    kept = (rule for rule in data.rules if not matches(entry.booking, rule))
+    return replace(data, rules=tuple(kept))
+
+
+def _evaluate(statements: Sequence[Statement], data: Data) -> list[tuple[Keyed, Entry]]:
+    """Every booking of the statements and what it counts as."""
+    left_out = {said.booking for said in data.decisions if said.counts is False}
+    merged = merge(statements, left_out)
+    keyed = classify_transfers(merged, data.own, _accounts(statements))
+    entries = categorise(keyed, data.rules, data.decisions)
+    return list(zip(keyed, entries, strict=True))
+
+
 class Household:
     def __init__(
         self,
@@ -77,10 +120,7 @@ class Household:
             data = self._store.load()
         except InputError as error:
             return View(month, (), (), Decimal(0), (), unread, data_error=str(error))
-        left_out = {said.booking for said in data.decisions if said.counts is False}
-        merged = merge(statements, left_out)
-        keyed = classify_transfers(merged, data.own, _accounts(statements))
-        entries = categorise(keyed, data.rules, data.decisions)
+        entries = [entry for _, entry in _evaluate(statements, data)]
         view = summarise(entries, month, unread)
         return replace(view, own_ibans=data.own.ibans, own_names=data.own.names)
 
@@ -94,22 +134,49 @@ class Household:
                     data = self._decide(data, token, counts=True)
                 case Exclude(token):
                     data = self._decide(data, token, counts=False)
+                case Categorise(token, category):
+                    data = self._categorise(data, token, category)
                 case SetOwn(ibans, names):
                     data = replace(data, own=_own(ibans, names))
             self._store.save(data)
 
     def _decide(self, data: Data, wanted: str, counts: bool) -> Data:
+        keyed, _ = self._find(data, wanted)
+        return _put(data, replace(_said(data, keyed.key), counts=counts))
+
+    def _categorise(self, data: Data, wanted: str, category: str) -> Data:
+        if not category:
+            raise InputError("Bitte eine Kategorie wählen")
+        if category not in (*CATEGORIES, INCOME):
+            raise InputError(f"Keine Kategorie: {category}")
+        keyed, entry = self._find(data, wanted)
+        if category == INCOME:
+            if entry.booking.amount < 0:
+                raise InputError(f"Keine Kategorie: {category}")
+            return _as_income(data, keyed.key, entry)
+        word = entry.booking.counterparty
+        # Without a counterparty there is no word for a rule. And a doubtful
+        # booking that a user puts somewhere counts: the doubt is settled.
+        if not word or entry.doubts:
+            said = _said(data, keyed.key)
+            if entry.doubts:
+                said = replace(said, counts=True)
+            if not word:
+                said = replace(said, category=category)
+            data = _put(data, said)
+        if not word:
+            return data
+        # Rules ignore case, so an older one for this word may be spelled otherwise.
+        kept = (rule for rule in data.rules if rule.match.casefold() != word.casefold())
+        return replace(data, rules=(*kept, Rule(word, category)))
+
+    def _find(self, data: Data, wanted: str) -> tuple[Keyed, Entry]:
+        """The booking a form names."""
         statements, _ = self._statements()
-        for each in merge(statements):
-            if token(each.key) == wanted:
-                break
-        else:
-            raise InputError("Buchung nicht mehr vorhanden")
-        decisions = {said.booking: said for said in data.decisions}
-        before = decisions.get(each.key)
-        category = None if before is None else before.category
-        decisions[each.key] = Decision(each.key, counts, category)
-        return replace(data, decisions=tuple(decisions.values()))
+        for keyed, entry in _evaluate(statements, data):
+            if entry.token == wanted:
+                return keyed, entry
+        raise InputError("Buchung nicht mehr vorhanden")
 
     def _statements(self) -> tuple[list[Statement], tuple[UnreadFile, ...]]:
         statements = []

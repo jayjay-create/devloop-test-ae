@@ -32,6 +32,13 @@ LARGE = (
     "03.12.2026;03.12.2026;Erika Muster;Gutschrift;Erlös;9.998.995,30;EUR\r\n"
 )
 
+OLD = (
+    "Buchung;Wertstellungsdatum;Auftraggeber/Empfänger;Buchungstext;"
+    "Verwendungszweck;Betrag;Währung\r\n"
+    "02.01.2001;02.01.2001;Hausverwaltung Beispiel;Lastschrift;Miete;-850,00;EUR\r\n"
+    "07.01.2001;07.01.2001;Beispielmarkt GmbH;Lastschrift;Einkauf;-51,20;EUR\r\n"
+)
+
 # The texts that lie on more than one line: every word of the headings and
 # sentences, and each amount and month label as a whole.
 BROKEN = """() => {
@@ -121,6 +128,31 @@ class PageTest(unittest.TestCase):
             self.assertEqual(complaints, [])
             browser.close()
 
+    def test_a_category_is_changed_and_the_sums_move(self):
+        # A month long past, so that it is never the one the page opens on.
+        (self.folder / "alt.csv").write_bytes(OLD.encode("cp1252"))
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page()
+            complaints = []
+            page.on("console", lambda message: complaints.append(message.text))
+            page.goto(self.url + "?monat=2001-01")
+            sums = page.locator(".row .sum")
+            expect(sums).to_have_text(["901 €"])
+
+            page.get_by_text("2 Buchungen").click()
+            choice = page.get_by_label("Kategorie für Hausverwaltung Beispiel")
+            choice.select_option("Wohnen")
+            entry = page.locator("li").filter(has=choice)
+            entry.get_by_role("button", name="Übernehmen").click()
+
+            expect(page.locator(".row h3")).to_have_text(["Wohnen", "Sonstiges"])
+            expect(sums).to_have_text(["850 €", "51 €"])
+            expect(page.locator(".big")).to_have_text("901 €")
+            self.assertEqual(page.url, self.url + "?monat=2001-01")
+            self.assertEqual(complaints, [])
+            browser.close()
+
     def test_nothing_breaks_apart_or_scrolls_sideways_at_320_pixels(self):
         (self.folder / "gross.csv").write_bytes(LARGE.encode("cp1252"))
         # So that the page also holds cards of both kinds and a booking not counted.
@@ -159,7 +191,8 @@ class PageTest(unittest.TestCase):
 
                         expect(page.locator(".ask")).to_have_count(6)
                         not_counted = 2 if month == "2026-12" else 0
-                        expect(page.locator("li form")).to_have_count(not_counted)
+                        left_out = page.locator('li form[action="/confirm"]')
+                        expect(left_out).to_have_count(not_counted)
                         self.assertEqual(page.evaluate(BROKEN), [])
                         width = page.evaluate("document.documentElement.scrollWidth")
                         self.assertEqual(width, 320)
@@ -170,7 +203,8 @@ class PageTest(unittest.TestCase):
             browser = playwright.chromium.launch()
             page = browser.new_page(viewport={"width": 1280, "height": 800})
 
-            page.goto(self.url + "?monat=2026-12")
+            # No month is later than this one, so no link follows the label.
+            page.goto(self.url + "?monat=9999-12")
 
             label = page.locator("nav span").bounding_box()
             header = page.locator("header").bounding_box()

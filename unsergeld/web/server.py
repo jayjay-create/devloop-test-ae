@@ -12,7 +12,7 @@ from urllib.parse import parse_qs
 
 from unsergeld.app import Household
 from unsergeld.german import InputError
-from unsergeld.model import Command, Confirm, Exclude, Month, SetOwn
+from unsergeld.model import Categorise, Command, Confirm, Exclude, Month, SetOwn
 from unsergeld.web.page import render
 
 _HEADERS = {
@@ -41,6 +41,9 @@ def _lines(fields: dict[str, list[str]], name: str) -> tuple[str, ...]:
 _COMMANDS: dict[str, Callable[[dict[str, list[str]]], Command]] = {
     "/confirm": lambda fields: Confirm(_field(fields, "token")),
     "/exclude": lambda fields: Exclude(_field(fields, "token")),
+    "/categorise": lambda fields: Categorise(
+        _field(fields, "token"), _field(fields, "category")
+    ),
     "/own": lambda fields: SetOwn(_lines(fields, "ibans"), _lines(fields, "names")),
 }
 
@@ -128,16 +131,18 @@ class _Handler(BaseHTTPRequestHandler):
         except ValueError:
             month = None
         # A refused form comes back as it was sent.
-        typed = None
+        typed, chosen = None, None
         if self.path == "/own":
             typed = (_field(fields, "ibans"), _field(fields, "names"))
+        elif self.path == "/categorise":
+            chosen = (_field(fields, "token"), _field(fields, "category"))
         try:
             self._household.apply(_COMMANDS[self.path](fields))
         except InputError as error:
-            self._show(HTTPStatus.BAD_REQUEST, month, str(error), typed)
+            self._show(HTTPStatus.BAD_REQUEST, month, str(error), typed, chosen)
         except OSError:
             message = "Die Änderung konnte nicht gespeichert werden"
-            self._show(HTTPStatus.INTERNAL_SERVER_ERROR, month, message, typed)
+            self._show(HTTPStatus.INTERNAL_SERVER_ERROR, month, message, typed, chosen)
         else:
             back = f"/?monat={month.year:04}-{month.month:02}" if month else "/"
             self._answer(HTTPStatus.SEE_OTHER, "", {"Location": back})
@@ -148,13 +153,15 @@ class _Handler(BaseHTTPRequestHandler):
         month: Month | None,
         message: str,
         typed: tuple[str, str] | None = None,
+        chosen: tuple[str, str] | None = None,
     ) -> None:
         try:
             view = self._household.view(month)
         except OSError:
             status = HTTPStatus.INTERNAL_SERVER_ERROR
             view, message = None, "Der Ordner kann nicht gelesen werden"
-        self._answer(status, render(view, self._today(), message, self._csrf, typed))
+        page = render(view, self._today(), message, self._csrf, typed, chosen)
+        self._answer(status, page)
 
     def send_error(
         self, code: int, message: str | None = None, explain: str | None = None

@@ -3,9 +3,10 @@
 from datetime import date
 from decimal import MAX_PREC, ROUND_HALF_UP, Decimal, localcontext
 from html import escape
+from typing import NamedTuple
 
 from unsergeld.german import format_amount
-from unsergeld.model import Category, Entry, Month, View
+from unsergeld.model import CATEGORIES, INCOME, Category, Entry, Month, View
 
 _MONTHS = (
     "Januar",
@@ -63,7 +64,7 @@ li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 24px;padding:
 /* The amount moves below before a word of the name has to break. */
 li>span:first-child{flex:1 1 0;max-width:100%;overflow-wrap:break-word}
 li>span:nth-child(2){white-space:nowrap;margin-left:auto}
-li form{flex-basis:100%;margin-top:6px}
+li form{display:flex;flex-wrap:wrap;gap:8px;flex-basis:100%;margin-top:6px}
 small{display:block;color:var(--mute);font-size:15px}
 .more{margin-top:48px}
 .notice{background:var(--warnbg);border-radius:20px;
@@ -80,10 +81,10 @@ padding:24px 28px;margin-bottom:14px}
 .answers{display:flex;flex-wrap:wrap;gap:8px}
 /* On a phone the card takes more of the width, so that long words stay whole. */
 @media (max-width:420px){.ask{margin-inline:-16px;padding:20px 12px}}
-button{font:inherit;color:inherit;background:var(--soft);border:1px solid var(--line);
-border-radius:999px;padding:7px 18px;cursor:pointer}
+button,select{font:inherit;color:inherit;background:var(--soft);
+border:1px solid var(--line);border-radius:999px;padding:7px 18px;cursor:pointer}
 .ask button{background:var(--bg)}
-button:focus-visible,textarea:focus-visible{outline:3px solid var(--warn);
+button:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--warn);
 outline-offset:2px}
 .doubt{color:var(--warn)}
 label{display:block;margin:16px 0}
@@ -102,7 +103,8 @@ def _euros(amount: Decimal) -> str:
 
 def _whole_euros(amount: Decimal) -> str:
     with localcontext(prec=MAX_PREC, rounding=ROUND_HALF_UP):
-        rounded = amount.quantize(Decimal(1))
+        # Adding nothing takes the sign off "-0".
+        rounded = amount.quantize(Decimal(1)) + 0
     return f"{rounded:,} €".replace(",", ".")
 
 
@@ -138,12 +140,50 @@ def _name_of(entry: Entry) -> str:
     return escape(entry.booking.counterparty) or "ohne Namen"
 
 
-def _entries(entries: tuple[Entry, ...], sign: int) -> str:
+class _Forms(NamedTuple):
+    """What the category forms of the booking lists need."""
+
+    month: Month
+    csrf: str
+    # Token and category of a refused form, shown in place of what is stored.
+    chosen: tuple[str, str] | None
+
+    def holds_chosen(self, entries: tuple[Entry, ...]) -> bool:
+        return self.chosen is not None and any(
+            entry.token == self.chosen[0] for entry in entries
+        )
+
+
+def _select(entry: Entry, forms: _Forms) -> str:
+    current = entry.category or ""
+    if forms.chosen is not None and forms.chosen[0] == entry.token:
+        current = forms.chosen[1]
+    offered = [(name, name) for name in CATEGORIES]
+    if entry.category is None:
+        offered.insert(0, ("", "Kategorie wählen"))
+    if entry.kind == "refund":
+        offered.append((INCOME, "Einnahme (keine Kategorie)"))
+    options = "".join(
+        f'<option value="{value}"{" selected" if value == current else ""}>'
+        f"{label}</option>"
+        for value, label in offered
+    )
+    return (
+        f'<form method="post" action="/categorise">{_hidden(forms.csrf, forms.month)}'
+        f'<input type="hidden" name="token" value="{entry.token}">'
+        f'<select name="category" aria-label="Kategorie für {_name_of(entry)}">'
+        f"{options}</select><button>Übernehmen</button></form>"
+    )
+
+
+def _entries(entries: tuple[Entry, ...], sign: int, forms: _Forms) -> str:
     items = "".join(
         f"<li><span>{_name_of(entry)}"
-        f"<small>{entry.booking.booked:%d.%m.} {escape(entry.booking.purpose)}</small>"
+        f"<small>{entry.booking.booked:%d.%m.} {escape(entry.booking.purpose)}"
+        f"{' · Erstattung' if entry.kind == 'refund' else ''}</small>"
         f"{_MARK if entry.doubts else ''}"
-        f"</span><span>{_euros(sign * entry.booking.amount)}</span></li>"
+        f"</span><span>{_euros(sign * entry.booking.amount)}</span>"
+        f"{_select(entry, forms)}</li>"
         for entry in entries
     )
     return f"<ul>{items}</ul>"
@@ -153,10 +193,11 @@ def _count(entries: tuple[Entry, ...]) -> str:
     return "1 Buchung" if len(entries) == 1 else f"{len(entries)} Buchungen"
 
 
-def _category(category: Category) -> str:
+def _category(category: Category, forms: _Forms) -> str:
+    state = " open" if forms.holds_chosen(category.entries) else ""
     bookings = (
-        f"<details><summary>{_count(category.entries)}</summary>"
-        f"{_entries(category.entries, -1)}</details>"
+        f"<details{state}><summary>{_count(category.entries)}</summary>"
+        f"{_entries(category.entries, -1, forms)}</details>"
     )
     return (
         f'<section class="row"><h3>{escape(category.name)}</h3>'
@@ -164,21 +205,21 @@ def _category(category: Category) -> str:
     )
 
 
-def _categories(categories: tuple[Category, ...]) -> str:
-    rows = "".join(_category(each) for each in categories if each.entries)
+def _categories(categories: tuple[Category, ...], forms: _Forms) -> str:
+    rows = "".join(_category(each, forms) for each in categories if each.entries)
     empty = ", ".join(escape(each.name) for each in categories if not each.entries)
     quiet = f'<p class="quiet">Ohne Buchungen: {empty}</p>' if empty else ""
     return f'<div class="categories">{rows}{quiet}</div>'
 
 
-def _figures(view: View, today: date) -> str:
+def _figures(view: View, today: date, forms: _Forms) -> str:
     if view.month not in view.months:
         return f"<h2>Im {_name(view.month)} gibt es keine Buchungen.</h2>"
     so_far = "bisher " if view.month == Month.of(today) else ""
     return (
         f'<section class="hero">{_total(view.total_spent)}'
         f"<p>{so_far}ausgegeben im {_name(view.month)}.</p></section>"
-        f"{_categories(view.categories)}"
+        f"{_categories(view.categories, forms)}"
     )
 
 
@@ -247,10 +288,14 @@ def _fold(summary: str, content: str, unfolded: bool = False) -> str:
     )
 
 
-def _income(view: View) -> str:
+def _income(view: View, forms: _Forms) -> str:
     if not view.income:
         return ""
-    return _fold(f"Einnahmen ({len(view.income)})", _entries(view.income, 1))
+    return _fold(
+        f"Einnahmen ({len(view.income)})",
+        _entries(view.income, 1, forms),
+        unfolded=forms.holds_chosen(view.income),
+    )
 
 
 _KINDS = {"transfer": "Umbuchung", "excluded": "ausgeschlossen"}
@@ -310,10 +355,12 @@ def render(
     message: str = "",
     csrf: str = "",
     typed: tuple[str, str] | None = None,
+    chosen: tuple[str, str] | None = None,
 ) -> str:
     """Without a view the page holds the message only.
 
     typed: what a refused settings form held, shown in place of what is stored.
+    chosen: the same for a refused category form, as token and category.
     """
     choice = body = ""
     if view is not None and view.data_error:
@@ -323,11 +370,12 @@ def render(
             message = ""
     elif view is not None:
         choice = _month_choice(view, today)
+        forms = _Forms(view.month, csrf, chosen)
         body = (
             _unread(view)
-            + _figures(view, today)
+            + _figures(view, today, forms)
             + _asks(view, today, csrf)
-            + _income(view)
+            + _income(view, forms)
             + _not_counted(view, csrf)
             + _settings(view, csrf, typed)
         )

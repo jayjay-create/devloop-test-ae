@@ -12,10 +12,21 @@ folder:
 
 The command prints the address of the page (by default
 `http://127.0.0.1:8765/`), which is reachable from this computer only. The page
-is in German. It shows the spending of the current month or of an earlier one;
-every booking is in `Sonstiges` for now. A new export shows on the next load of
-the page. A file that cannot be read in full is left out and named on the page.
+is in German. It shows the spending of the current month or of an earlier one in
+the categories `Wohnen`, `Lebensmittel`, `Mobilität`, `Freizeit` and
+`Sonstiges`. A new export shows on the next load of the page. A file that cannot
+be read in full is left out and named on the page.
 Stop the program with Ctrl+C.
+
+All money that goes out starts in `Sonstiges`. Put a booking into another
+category in the list of its category: from then on every booking that names this
+counterparty as a whole word, in the counterparty or the purpose, lands there,
+past ones included. The newest such rule wins. A booking without a counterparty
+is changed alone.
+Incoming money that a rule matches is a refund and lowers its category; other
+incoming money is not counted until you assign it under "Einnahmen". Choose
+"Einnahme (keine Kategorie)" on a refund to make it income again: every rule
+that matches it is removed, for the spending it sorted as well.
 
 Enter your own IBANs and names under "Einstellungen", so that money moved between
 your accounts does not count. A booking that may be a transfer or a duplicate

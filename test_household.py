@@ -10,7 +10,7 @@ from pathlib import Path
 
 from unsergeld.app import Household
 from unsergeld.german import InputError
-from unsergeld.model import Confirm, Exclude, Month, SetOwn
+from unsergeld.model import INCOME, Categorise, Confirm, Exclude, Month, SetOwn
 from unsergeld.store import Store
 
 ING_HEADER = (
@@ -806,6 +806,368 @@ def damaged(good):
     yield "two decisions for one booking", change("decisions", to=good["decisions"] * 2)
     yield "an IBAN that is no text", change("own", "ibans", to=[1])
     yield "names that are no list", change("own", "names", to="Erika")
+
+
+class CategoryCase(HouseholdCase):
+    def entries(self, month=None):
+        """Every booking of the month that stands in a category or is income."""
+        view = self.household.view(month)
+        spent = [entry for category in view.categories for entry in category.entries]
+        return [*spent, *view.income]
+
+    def token_of(self, purpose, month=None):
+        for entry in self.entries(month):
+            if entry.booking.purpose == purpose:
+                return entry.token
+        self.fail(f"no booking {purpose}")
+
+    def categorise(self, purpose, category, month=None):
+        token = self.token_of(purpose, month)
+        self.household.apply(Categorise(token, category))
+
+    def sorted_into(self, month=None):
+        return {e.booking.purpose: e.category for e in self.entries(month)}
+
+
+class CategoriseTest(CategoryCase):
+    def test_a_correction_moves_past_and_later_bookings_of_the_counterparty(self):
+        self.write(
+            "a.csv",
+            ing_row("02.11.2026", "-1,00", "Beispielmarkt", "alt"),
+            ing_row("02.12.2026", "-2,00", "Beispielmarkt", "heute"),
+            ing_row("03.12.2026", "-4,00", "Kino Beispiel", "Film"),
+        )
+
+        self.categorise("heute", "Lebensmittel")
+        self.write("b.csv", ing_row("04.12.2026", "-8,00", "Beispielmarkt", "neu"))
+
+        self.assertEqual(
+            self.sorted_into(),
+            {"heute": "Lebensmittel", "neu": "Lebensmittel", "Film": "Sonstiges"},
+        )
+        self.assertEqual(self.sorted_into(Month(2026, 11)), {"alt": "Lebensmittel"})
+        spent = {c.name: c.spent for c in self.household.view().categories}
+        self.assertEqual(spent["Lebensmittel"], Decimal(10))
+        self.assertEqual(spent["Sonstiges"], Decimal(4))
+
+    def moved(self, name, counterparty="Anderswo", purpose="Kauf"):
+        """Whether a rule for name takes a booking with these two texts."""
+        self.write(
+            "a.csv",
+            ing_row("02.12.2026", "-1,00", name, "Regel"),
+            ing_row("03.12.2026", "-2,00", counterparty, purpose),
+        )
+        self.categorise("Regel", "Freizeit")
+        return self.sorted_into()[purpose] == "Freizeit"
+
+    def test_a_rule_word_matches_counterparty_or_purpose_ignoring_case(self):
+        for name, texts in (
+            ("Bahn", {"counterparty": "BAHN AG"}),
+            ("Bahn", {"purpose": "Fahrt mit der bahn"}),
+            ("Straßenbau", {"counterparty": "STRASSENBAU"}),
+        ):
+            with self.subTest(name=name, **texts):
+                self.assertTrue(self.moved(name, **texts))
+
+    def test_a_rule_word_matches_as_a_whole_word_only(self):
+        for name, text, matched in (
+            ("bahn", "Autobahn", False),
+            ("bahn", "Bahnhof", False),
+            ("bahn", "Bahn2", False),
+            ("bahn", "Übahn", False),
+            ("bahn", "S-Bahn", True),
+            ("bahn", "Ticket_Bahn_Nord", True),
+            ("bahn", "Autobahn und Bahn", True),
+            ("Muster e.K.", "bei Muster e.K. gekauft", True),
+            ("Muster e.K.", "Muster e.K.", True),
+            ("Muster e.K.", "Muster eXKX", False),
+        ):
+            with self.subTest(name=name, text=text):
+                self.assertIs(self.moved(name, purpose=text), matched)
+
+    def income(self):
+        return sorted(e.booking.purpose for e in self.household.view().income)
+
+    def test_a_refund_turned_into_income_drops_every_rule_that_matches_it(self):
+        self.write(
+            "a.csv",
+            ing_row("01.12.2026", "-1,00", "Beispiel AG", "Kantine"),
+            ing_row("02.12.2026", "-2,00", "Firma", "Essen"),
+            ing_row("03.12.2026", "-4,00", "Kino", "Karten"),
+            ing_row("04.12.2026", "100,00", "Beispiel AG", "Gehalt Firma"),
+            ing_row("05.12.2026", "200,00", "Beispiel AG", "Praemie"),
+        )
+        self.categorise("Kantine", "Lebensmittel")  # matches by counterparty
+        self.categorise("Essen", "Freizeit")  # matches the salary by its purpose
+        self.categorise("Karten", "Freizeit")
+        self.assertEqual(self.income(), [])
+
+        self.categorise("Gehalt Firma", INCOME)
+
+        self.assertEqual(self.income(), ["Gehalt Firma", "Praemie"])
+        self.assertEqual(self.rules(), [("Kino", "Freizeit")])
+
+    def test_a_refund_of_its_own_turned_into_income_loses_its_category(self):
+        self.write("a.csv", ing_row("04.12.2026", "4,00", "", "Bareinzahlung"))
+        self.categorise("Bareinzahlung", "Freizeit")
+
+        self.categorise("Bareinzahlung", INCOME)
+
+        self.assertEqual(self.income(), ["Bareinzahlung"])
+        data = json.loads((self.folder / "unser-geld.json").read_bytes())
+        self.assertEqual([said["category"] for said in data["decisions"]], [None])
+
+    def test_turning_a_doubtful_refund_into_income_settles_the_doubt(self):
+        first = ing_row("02.12.2026", "4,00", "Alex Muster", "eins")
+        self.write("a.csv", first)
+        self.categorise("eins", "Freizeit")
+        self.write("a.csv", first, ing_row("02.12.2026", "4,00", "Alex Muster", "zwei"))
+
+        self.categorise("eins", INCOME)
+
+        self.assertEqual(self.decisions(), [("eins", True, None)])
+
+    def test_money_that_went_out_is_never_income(self):
+        self.write("a.csv", ing_row("04.12.2026", "-4,00", "Kino", "Karten"))
+
+        with self.assertRaisesRegex(InputError, "Keine Kategorie"):
+            self.categorise("Karten", INCOME)
+
+    def rules(self):
+        data = json.loads((self.folder / "unser-geld.json").read_bytes())
+        return [(rule["match"], rule["category"]) for rule in data["rules"]]
+
+    def test_the_newest_rule_wins(self):
+        self.write(
+            "a.csv",
+            ing_row("02.12.2026", "-1,00", "Beispielmarkt", "Einkauf"),
+            ing_row("03.12.2026", "-2,00", "Kiosk", "Gutschein Beispielmarkt"),
+        )
+
+        self.categorise("Einkauf", "Lebensmittel")
+        self.categorise("Gutschein Beispielmarkt", "Freizeit")
+
+        # Both rules match the second booking, only the older one the first.
+        self.assertEqual(
+            self.sorted_into(),
+            {"Einkauf": "Lebensmittel", "Gutschein Beispielmarkt": "Freizeit"},
+        )
+
+    def test_a_second_correction_for_a_counterparty_replaces_the_first(self):
+        self.write(
+            "a.csv",
+            ing_row("02.12.2026", "-1,00", "Beispielmarkt", "eins"),
+            ing_row("03.12.2026", "-2,00", "BEISPIELMARKT", "zwei"),
+            ing_row("04.12.2026", "-4,00", "Kiosk", "drei"),
+        )
+
+        self.categorise("eins", "Lebensmittel")
+        self.categorise("drei", "Freizeit")
+        self.categorise("zwei", "Wohnen")
+
+        self.assertEqual(
+            self.rules(), [("Kiosk", "Freizeit"), ("BEISPIELMARKT", "Wohnen")]
+        )
+        self.assertEqual(
+            self.sorted_into(),
+            {"eins": "Wohnen", "zwei": "Wohnen", "drei": "Freizeit"},
+        )
+
+    def test_a_booking_without_counterparty_is_changed_alone(self):
+        self.write(
+            "a.csv",
+            ing_row("02.12.2026", "-1,00", "", "Automat"),
+            ing_row("02.12.2026", "-1,00", "", "Automat"),
+            ing_row("03.12.2026", "-2,00", "", "Parkschein"),
+        )
+
+        self.categorise("Automat", "Mobilität")
+
+        self.assertEqual(
+            [(e.booking.purpose, e.category) for e in self.entries()],
+            [
+                ("Automat", "Mobilität"),
+                ("Parkschein", "Sonstiges"),
+                ("Automat", "Sonstiges"),
+            ],
+        )
+        self.assertEqual(self.rules(), [])
+
+    def incoming(self):
+        return [
+            (e.booking.purpose, e.kind, e.category)
+            for e in self.entries()
+            if e.booking.amount > 0
+        ]
+
+    def of_category(self, name):
+        for category in self.household.view().categories:
+            if category.name == name:
+                return category.spent
+
+    def test_incoming_money_with_a_rule_is_a_refund_and_lowers_the_category(self):
+        self.write(
+            "a.csv",
+            ing_row("02.12.2026", "-10,00", "Beispielshop", "Kauf"),
+            ing_row("03.12.2026", "4,00", "Beispielshop", "Gutschrift"),
+            ing_row("04.12.2026", "2.000,00", "Erika Muster", "Gehalt"),
+        )
+        self.assertEqual(
+            self.incoming(),
+            [("Gehalt", "income", None), ("Gutschrift", "income", None)],
+        )
+        self.assertEqual(self.spent(), Decimal(10))
+
+        self.categorise("Kauf", "Freizeit")
+
+        self.assertEqual(
+            sorted(self.incoming()),
+            [("Gehalt", "income", None), ("Gutschrift", "refund", "Freizeit")],
+        )
+        self.assertEqual(self.of_category("Freizeit"), Decimal(6))
+        self.assertEqual(self.spent(), Decimal(6))
+
+    def test_incoming_money_is_assigned_to_a_category(self):
+        self.write(
+            "a.csv",
+            ing_row("02.12.2026", "-10,00", "Kino", "Karten"),
+            ing_row("03.12.2026", "4,00", "Erika Muster", "Anteil"),
+        )
+        self.categorise("Karten", "Freizeit")
+
+        self.categorise("Anteil", "Freizeit")
+
+        self.assertEqual(self.incoming(), [("Anteil", "refund", "Freizeit")])
+        self.assertEqual(self.of_category("Freizeit"), Decimal(6))
+
+    def test_incoming_money_without_counterparty_is_assigned_alone(self):
+        self.write(
+            "a.csv",
+            ing_row("02.12.2026", "4,00", "", "Einzahlung"),
+            ing_row("03.12.2026", "1,00", "", "Zinsen"),
+        )
+
+        self.categorise("Einzahlung", "Wohnen")
+
+        self.assertEqual(
+            sorted(self.incoming()),
+            [("Einzahlung", "refund", "Wohnen"), ("Zinsen", "income", None)],
+        )
+        self.assertEqual(self.of_category("Wohnen"), Decimal(-4))
+
+    def decisions(self):
+        data = json.loads((self.folder / "unser-geld.json").read_bytes())
+        return [
+            (each["booking"]["purpose"], each["counts"], each["category"])
+            for each in data["decisions"]
+        ]
+
+    def waiting(self):
+        return [e.booking.purpose for e in self.household.view().to_confirm]
+
+    def test_correcting_a_doubtful_booking_settles_the_doubt(self):
+        for name in ("Alex Muster", ""):
+            with self.subTest(doubt="similar", counterparty=name):
+                (self.folder / "unser-geld.json").unlink(missing_ok=True)
+                self.write(
+                    "a.csv",
+                    ing_row("02.12.2026", "-1,00", name, "eins"),
+                    ing_row("02.12.2026", "-1,00", name, "zwei"),
+                )
+
+                self.categorise("eins", "Freizeit")
+
+                self.assertEqual(self.waiting(), ["zwei"])
+                category = None if name else "Freizeit"
+                self.assertEqual(self.decisions(), [("eins", True, category)])
+
+        with self.subTest(doubt="own_name"):
+            (self.folder / "unser-geld.json").unlink()
+            self.write("a.csv", ing_row("02.12.2026", "-1,00", "Alex Muster", "Geld"))
+            self.household.apply(SetOwn((), ("Alex Muster",)))
+            self.assertEqual(self.waiting(), ["Geld"])
+
+            self.categorise("Geld", "Freizeit")
+
+            self.assertEqual(self.waiting(), [])
+            self.assertEqual(self.decisions(), [("Geld", True, None)])
+
+    def test_correcting_a_booking_without_a_doubt_says_nothing_about_counting(self):
+        self.write("a.csv", ing_row("02.12.2026", "-1,00", "Kiosk", "Kauf"))
+
+        self.categorise("Kauf", "Freizeit")
+
+        self.assertEqual(self.decisions(), [])
+
+    def test_a_bookings_own_category_beats_a_rule(self):
+        for amount, kind in (("-4,00", "spending"), ("4,00", "refund")):
+            with self.subTest(kind):
+                (self.folder / "unser-geld.json").unlink(missing_ok=True)
+                self.write(
+                    "a.csv",
+                    ing_row("02.12.2026", amount, "", "Kino Karten"),
+                    ing_row("03.12.2026", "-9,00", "Kino", "Abo"),
+                )
+                self.categorise("Kino Karten", "Wohnen")
+
+                self.categorise("Abo", "Freizeit")
+
+                self.assertEqual(self.sorted_into()["Kino Karten"], "Wohnen")
+
+    def test_a_new_category_keeps_that_a_confirmed_booking_counts(self):
+        for name in ("Alex Muster", ""):
+            with self.subTest(counterparty=name):
+                (self.folder / "unser-geld.json").unlink(missing_ok=True)
+                self.write(
+                    "a.csv",
+                    ing_row("02.12.2026", "-1,00", name, "eins"),
+                    ing_row("02.12.2026", "-1,00", name, "zwei"),
+                )
+                self.household.apply(Confirm(self.token_of("eins")))
+
+                self.categorise("eins", "Freizeit")
+
+                said = {purpose: counts for purpose, counts, _ in self.decisions()}
+                self.assertIs(said["eins"], True)
+
+    def test_a_booking_that_became_doubtful_counts_once_categorised_again(self):
+        first = ing_row("02.12.2026", "-1,00", "", "eins")
+        self.write("a.csv", first)
+        self.categorise("eins", "Freizeit")
+        self.write("a.csv", first, ing_row("02.12.2026", "-1,00", "", "zwei"))
+
+        self.categorise("eins", "Wohnen")
+
+        self.assertEqual(self.decisions(), [("eins", True, "Wohnen")])
+
+    def test_confirming_and_excluding_keep_the_category(self):
+        self.write("a.csv", ing_row("02.12.2026", "-1,00", "", "eins"))
+        self.categorise("eins", "Freizeit")
+        token = self.token_of("eins")
+
+        for command, counts in ((Exclude(token), False), (Confirm(token), True)):
+            with self.subTest(counts=counts):
+                self.household.apply(command)
+
+                self.assertEqual(self.decisions(), [("eins", counts, "Freizeit")])
+
+    def test_something_that_is_no_category_is_refused(self):
+        self.write("a.csv", ing_row("02.12.2026", "-1,00", "Kiosk", "Kauf"))
+        token = self.token_of("Kauf")
+        for category, message in (
+            ("", "Bitte eine Kategorie wählen"),
+            ("freizeit", "Keine Kategorie: freizeit"),
+        ):
+            with self.subTest(category=category):
+                with self.assertRaises(InputError) as raised:
+                    self.household.apply(Categorise(token, category))
+
+                self.assertEqual(str(raised.exception), message)
+                self.assertFalse((self.folder / "unser-geld.json").exists())
+
+    def test_a_category_for_a_booking_that_is_gone_is_refused(self):
+        with self.assertRaisesRegex(InputError, "Buchung nicht mehr vorhanden"):
+            self.household.apply(Categorise("0" * 64, "Wohnen"))
 
 
 if __name__ == "__main__":
