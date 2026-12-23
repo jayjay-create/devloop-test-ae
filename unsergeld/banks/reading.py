@@ -12,7 +12,7 @@ class Table:
 
     def __init__(
         self,
-        preamble: list[list[str]],
+        preamble: list[tuple[int, list[str]]],
         line: int,
         names: list[str],
         lines: Iterator[tuple[int, list[str]]],
@@ -43,12 +43,12 @@ class Table:
 def find_table(text: str, first: str, second: tuple[str, ...]) -> Table | None:
     """The header is the record that starts with these names; None without one."""
     lines = records(text)
-    preamble: list[list[str]] = []
+    preamble: list[tuple[int, list[str]]] = []
     for line, fields in lines:
         names = [name.strip() for name in fields]
         if len(names) > 1 and names[0] == first and names[1] in second:
             return Table(preamble, line, names, lines)
-        preamble.append(names)
+        preamble.append((line, names))
     return None
 
 

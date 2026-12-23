@@ -27,7 +27,9 @@ class Household:
         statements = []
         unread = []
         for path in sorted(self._folder.iterdir()):
-            if path.suffix.lower() != ".csv":
+            # "._" starts the companion files macOS puts beside a file on
+            # drives of other systems.
+            if path.suffix.lower() != ".csv" or path.name.startswith("._"):
                 continue
             try:
                 statements.append(self._read(path))

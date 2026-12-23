@@ -15,6 +15,38 @@ from playwright.sync_api import expect, sync_playwright
 
 PROJECT = Path(__file__).parent.parent
 
+# Amounts of seven digits, spent and received. With the sample files December
+# adds up to 9.999.999, which is about as wide as such a number gets.
+LARGE = (
+    "Buchung;Wertstellungsdatum;Auftraggeber/Empfänger;Buchungstext;"
+    "Verwendungszweck;Betrag;Währung\r\n"
+    "02.12.2026;02.12.2026;Beispielbank;Lastschrift;Kauf;-9.998.995,30;EUR\r\n"
+    "03.12.2026;03.12.2026;Erika Muster;Gutschrift;Erlös;9.998.995,30;EUR\r\n"
+)
+
+# The texts that lie on more than one line: every word of the headings and
+# sentences, and each amount and month label as a whole.
+BROKEN = """() => {
+  const broken = [];
+  const check = (selector, whole) => {
+    for (const element of document.querySelectorAll(selector)) {
+      const node = element.firstChild;
+      const text = node.textContent;
+      const parts = whole ? [[0, text.length]] : [...text.matchAll(/\\S+/g)]
+        .map(match => [match.index, match.index + match[0].length]);
+      for (const [start, end] of parts) {
+        const range = document.createRange();
+        range.setStart(node, start);
+        range.setEnd(node, end);
+        if (range.getClientRects().length !== 1) broken.push(text);
+      }
+    }
+  };
+  check("header b, h2, h3, summary, .hero p", false);
+  check(".big, .sum, li > span:last-child, nav a, nav span", true);
+  return broken;
+}"""
+
 
 class PageTest(unittest.TestCase):
     def setUp(self):
@@ -30,6 +62,7 @@ class PageTest(unittest.TestCase):
         self.addCleanup(server.communicate)
         self.addCleanup(server.terminate)
         self.url = server.stdout.readline().strip()
+        self.folder = Path(temporary.name)
 
     def test_the_page_shows_the_figures_of_the_sample_files(self):
         with sync_playwright() as playwright:
@@ -52,6 +85,38 @@ class PageTest(unittest.TestCase):
 
             expect(page.locator(".big")).to_have_text("922 €")
             self.assertEqual(complaints, [])
+            browser.close()
+
+    def test_nothing_breaks_apart_or_scrolls_sideways_at_320_pixels(self):
+        (self.folder / "gross.csv").write_bytes(LARGE.encode("cp1252"))
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page(viewport={"width": 320, "height": 800})
+            # The serif differs between systems. Courier stands for a wide one.
+            for font in (None, "Courier New,monospace"):
+                for month in ("2026-12", "2026-11", "2026-09"):
+                    with self.subTest(month=month, font=font):
+                        page.goto(f"{self.url}?monat={month}")
+                        if font:
+                            page.add_style_tag(content=f":root{{--serif:{font}}}")
+                        for summary in page.locator("summary").all():
+                            summary.click()
+
+                        self.assertEqual(page.evaluate(BROKEN), [])
+                        width = page.evaluate("document.documentElement.scrollWidth")
+                        self.assertEqual(width, 320)
+            browser.close()
+
+    def test_the_month_label_reaches_the_right_edge(self):
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page(viewport={"width": 1280, "height": 800})
+
+            page.goto(self.url + "?monat=2026-12")
+
+            label = page.locator("nav span").bounding_box()
+            header = page.locator("header").bounding_box()
+            self.assertEqual(label["x"] + label["width"], header["x"] + header["width"])
             browser.close()
 
 

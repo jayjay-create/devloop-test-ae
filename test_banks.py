@@ -152,6 +152,15 @@ class RejectionTest(unittest.TestCase):
             with self.subTest(kind=kind):
                 self.assert_dkb_row_rejected(dkb_row(kind=kind), "Umsatztyp unbekannt")
 
+    def test_an_iban_row_without_an_iban_names_its_line(self):
+        for row in ("IBAN", "IBAN;"):
+            with self.subTest(row=row):
+                preamble = (*ING_PREAMBLE[:2], row, *ING_PREAMBLE[3:])
+
+                self.assert_rejected(
+                    Ing(), text(*preamble, ING_SHORT, ING_ROW), "Zeile 3: IBAN fehlt"
+                )
+
     def test_a_currency_other_than_eur_names_the_line(self):
         for currency in ("USD", ""):
             with self.subTest(currency=currency):

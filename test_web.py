@@ -1,4 +1,6 @@
 import http.client
+import re
+import socket
 import tempfile
 import threading
 import unittest
@@ -66,12 +68,23 @@ class ServerTest(unittest.TestCase):
 
         self.assertIn('<div class="big">1.235 €</div>', page)
         self.assertIn("Dezember 2026", page)
+        self.assertEqual(
+            re.findall(r'<h3>(.*?)</h3><span class="sum">(.*?)</span>', page),
+            [
+                ("Wohnen", "0 €"),
+                ("Lebensmittel", "0 €"),
+                ("Mobilität", "0 €"),
+                ("Freizeit", "0 €"),
+                ("Sonstiges", "1.235 €"),
+            ],
+        )
         details = page[page.index("Sonstiges") :]
-        for text in ("<details>", "02.12.", "Beispiel Wohnen", "Miete", "1.234,50 €"):
+        for text in ("<details>", "02.12.", "Beispiel Wohnen", "Miete"):
             self.assertIn(text, details)
+        self.assertIn("<span>1.234,50 €</span>", details)
         income = page[page.index("Einnahmen") :]
         self.assertIn("Erika Muster", income)
-        self.assertIn("2.000,00 €", income)
+        self.assertIn("<span>2.000,00 €</span>", income)
 
     def test_an_earlier_month_is_chosen_by_link(self):
         self.write("a.csv", row("02.10.2026", "-3,00"), row("02.12.2026", "-5,00"))
@@ -147,6 +160,16 @@ class ServerTest(unittest.TestCase):
         response, _ = self.request(hosts=[f"localhost:{self.port}"])
 
         self.assertEqual(response.status, 200)
+
+    def test_a_request_without_a_version_is_refused(self):
+        self.write("a.csv", row("02.12.2026", "-1,00", "Geheim"))
+
+        with socket.create_connection(("127.0.0.1", self.port), timeout=10) as client:
+            client.sendall(b"GET /\r\n\r\n")
+            answer = b"".join(iter(lambda: client.recv(65536), b"")).decode("utf-8")
+
+        self.assertIn("Anfrage abgelehnt", answer)
+        self.assertNotIn("Geheim", answer)
 
     def test_other_paths_and_methods_are_refused_in_german(self):
         for method, path, status, message in (

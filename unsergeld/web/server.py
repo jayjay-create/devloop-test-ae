@@ -48,6 +48,10 @@ class _Handler(BaseHTTPRequestHandler):
     def parse_request(self) -> bool:
         if not super().parse_request():
             return False
+        # Such a request has no headers, so it names no host to check.
+        if self.request_version == "HTTP/0.9":
+            self.send_error(HTTPStatus.BAD_REQUEST)
+            return False
         # Another name for this address would let a foreign web page read the answer.
         port = self.connection.getsockname()[1]
         hosts = self.headers.get_all("Host", [])

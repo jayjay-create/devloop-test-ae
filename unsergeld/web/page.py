@@ -37,20 +37,23 @@ header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:cen
 gap:16px;margin-bottom:64px}
 header b{font-size:19px;font-family:var(--serif)}
 a{color:inherit;text-decoration:none}
-nav a{display:inline-block;background:var(--soft);border:1px solid var(--line);
+nav{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
+nav a{background:var(--soft);border:1px solid var(--line);
 border-radius:999px;padding:7px 18px}
-nav span{margin:0 10px}
 h2,h3{font-weight:400;margin:0}
 h3{font-size:21px;font-weight:600}
 .big,.sum,.hero p,h2{font-family:var(--serif);letter-spacing:-.02em}
 .hero{text-align:center}
-.big{font-size:clamp(80px,17vw,180px);line-height:1}
+.big{font-size:clamp(80px,17vw,180px);line-height:1;white-space:nowrap}
+/* A long number shrinks to the width that main leaves it. */
+.big[style]{font-size:min(clamp(80px,17vw,180px),
+calc((100vw - 56px) / var(--chars) / .56))}
 .hero p{font-size:28px;line-height:1.3;margin:12px 0}
 .categories{margin-top:72px}
-.row{display:grid;grid-template-columns:1fr auto;gap:6px 32px;align-items:baseline;
-padding:30px 0;border-bottom:1px solid var(--line)}
-.sum{font-size:52px;line-height:1;white-space:nowrap}
-.row details{grid-column:1/-1}
+.row{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 32px;
+align-items:baseline;padding:30px 0;border-bottom:1px solid var(--line)}
+.sum{font-size:min(52px,14vw);line-height:1;white-space:nowrap;margin-left:auto}
+.row details{flex-basis:100%}
 summary{cursor:pointer;color:var(--mute)}
 ul{list-style:none;margin:12px 0 0;padding:0}
 li{display:flex;justify-content:space-between;gap:24px;padding:10px 0}
@@ -76,6 +79,13 @@ def _whole_euros(amount: Decimal) -> str:
     with localcontext(prec=MAX_PREC, rounding=ROUND_HALF_UP):
         rounded = amount.quantize(Decimal(1))
     return f"{rounded:,} €".replace(",", ".")
+
+
+def _total(amount: Decimal) -> str:
+    text = _whole_euros(amount)
+    # Up to seven characters fit a phone at full size.
+    length = f' style="--chars:{len(text)}"' if len(text) > 7 else ""
+    return f'<div class="big"{length}>{text}</div>'
 
 
 def _step(month: Month, by: int) -> Month:
@@ -138,7 +148,7 @@ def _figures(view: View, today: date) -> str:
             f"{_entries(view.income, 1)}</details>"
         )
     return (
-        f'<section class="hero"><div class="big">{_whole_euros(view.total_spent)}</div>'
+        f'<section class="hero">{_total(view.total_spent)}'
         f"<p>{so_far}ausgegeben im {_name(view.month)}.</p></section>"
         f'<div class="categories">{"".join(map(_category, view.categories))}</div>'
         f"{income}"

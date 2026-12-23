@@ -1,10 +1,20 @@
 """The CSV export of a current account at ING."""
 
-from unsergeld.banks.reading import find_table, read_amount, read_date
+from unsergeld.banks.reading import Table, find_table, read_amount, read_date
 from unsergeld.german import InputError
 from unsergeld.model import Booking, Statement
 
 _DATE = "%d.%m.%Y"
+
+
+def _account(table: Table) -> str | None:
+    """The IBAN the preamble names, None without a row for it."""
+    for line, fields in table.preamble:
+        if fields[:1] == ["IBAN"]:
+            if len(fields) < 2 or not fields[1]:
+                raise InputError(f"Zeile {line}: IBAN fehlt")
+            return fields[1]
+    return None
 
 
 class Ing:
@@ -42,5 +52,4 @@ class Ing:
                     bank_has_counter_iban=False,
                 )
             )
-        account = next((r[1] for r in table.preamble if r[:1] == ["IBAN"]), None)
-        return Statement(account, tuple(bookings))
+        return Statement(_account(table), tuple(bookings))

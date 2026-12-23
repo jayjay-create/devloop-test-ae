@@ -53,6 +53,11 @@ class CommandTest(unittest.TestCase):
 
         self.assert_ends(run, f"Ordner kann nicht gelesen werden: {missing}\n", 1)
 
+    def test_an_empty_folder_name_ends_with_a_message(self):
+        run = run_program("", "--port", "0")
+
+        self.assert_ends(run, "Ordner kann nicht gelesen werden: \n", 1)
+
     def test_a_file_as_folder_ends_with_a_message(self):
         path = Path(self.folder, "a.csv")
         path.write_text("x", encoding="utf-8")

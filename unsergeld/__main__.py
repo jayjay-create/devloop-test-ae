@@ -31,12 +31,15 @@ def main() -> None:
     parser.add_argument("folder")
     parser.add_argument("--port", type=_port, default=8765)
     arguments = parser.parse_args()
-    folder = Path(arguments.folder)
-    household = Household(folder)
+    unreadable = f"Ordner kann nicht gelesen werden: {arguments.folder}"
+    # Path("") is the current directory, which nobody named.
+    if not arguments.folder:
+        sys.exit(unreadable)
+    household = Household(Path(arguments.folder))
     try:
         household.view()
     except OSError:
-        sys.exit(f"Ordner kann nicht gelesen werden: {arguments.folder}")
+        sys.exit(unreadable)
     try:
         server = create_server(household, arguments.port)
     except OSError as error:

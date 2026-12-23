@@ -13,8 +13,8 @@ ING_HEADER = (
 )
 
 
-def ing_row(day, amount, counterparty="Beispielladen", purpose="Einkauf"):
-    return f"{day};{day};{counterparty};Lastschrift;{purpose};{amount};EUR"
+def ing_row(day, amount, counterparty="Beispielladen", purpose="Einkauf", value=None):
+    return f"{day};{value or day};{counterparty};Lastschrift;{purpose};{amount};EUR"
 
 
 class HouseholdTest(unittest.TestCase):
@@ -106,16 +106,32 @@ class HouseholdTest(unittest.TestCase):
 
     def test_two_equal_rows_in_one_file_count_twice(self):
         row = ing_row("01.12.2026", "-1,00")
-        self.write("a.csv", row, row)
-        self.write("b.csv", row)
+        for first, second in (((row, row), (row,)), ((row,), (row, row))):
+            with self.subTest(in_the_first_file=len(first)):
+                self.write("a.csv", *first)
+                self.write("b.csv", *second)
 
-        self.assertEqual(self.spent(), Decimal(2))
+                self.assertEqual(self.spent(), Decimal(2))
 
     def test_rows_that_differ_in_the_purpose_both_count(self):
         self.write("a.csv", ing_row("01.12.2026", "-1,00", purpose="eins"))
         self.write("b.csv", ing_row("01.12.2026", "-1,00", purpose="zwei"))
 
         self.assertEqual(self.spent(), Decimal(2))
+
+    def test_rows_that_differ_in_one_other_field_both_count(self):
+        row = ing_row("02.12.2026", "-1,00")
+        for field, other, total in (
+            ("booked", ing_row("03.12.2026", "-1,00", value="02.12.2026"), 2),
+            ("value", ing_row("02.12.2026", "-1,00", value="03.12.2026"), 2),
+            ("amount", ing_row("02.12.2026", "-2,00"), 3),
+            ("counterparty", ing_row("02.12.2026", "-1,00", "Anderer Laden"), 2),
+        ):
+            with self.subTest(field=field):
+                self.write("a.csv", row)
+                self.write("b.csv", other)
+
+                self.assertEqual(self.spent(), Decimal(total))
 
     def test_an_ending_in_capitals_is_read(self):
         self.write("X.CSV", ing_row("01.12.2026", "-1,00"))
@@ -127,13 +143,15 @@ class HouseholdTest(unittest.TestCase):
         self.assertEqual(view.unread_files, ())
 
     def test_exports_of_both_banks_are_read_in_their_encodings(self):
-        self.write("ing.csv", ing_row("01.12.2026", "-1,00", "Bäckerei"))
+        # The dash is a byte that latin-1 reads as another character, and the
+        # UTF-8 bytes of "Á" include one that cp1252 cannot decode at all.
+        self.write("ing.csv", ing_row("01.12.2026", "-1,00", "Bäckerei – Markt"))
         (self.folder / "dkb.csv").write_bytes(
             (
                 '"Buchungsdatum";"Wertstellung";"Status";"Zahlungspflichtige*r";'
                 '"Zahlungsempfänger*in";"Verwendungszweck";"Umsatztyp";"IBAN";'
                 '"Betrag (€)"\r\n'
-                '"01.12.26";"01.12.26";"Gebucht";"";"Café";"x";"Ausgang";"";"-2"\r\n'
+                '"01.12.26";"01.12.26";"Gebucht";"";"Café Ávila";"x";"Ausgang";"";"-2"\r\n'
             ).encode("utf-8-sig")
         )
 
@@ -142,7 +160,7 @@ class HouseholdTest(unittest.TestCase):
         self.assertEqual(view.unread_files, ())
         self.assertEqual(
             sorted(e.booking.counterparty for e in view.categories[-1].entries),
-            ["Bäckerei", "Café"],
+            ["Bäckerei – Markt", "Café Ávila"],
         )
 
     def assert_left_out(self, name, reason):
@@ -165,6 +183,15 @@ class HouseholdTest(unittest.TestCase):
         )
 
         self.assert_left_out("kaputt.csv", "Zeile 3: Betrag ungültig")
+
+    def test_a_companion_file_of_macos_is_skipped(self):
+        self.write("a.csv", ing_row("01.12.2026", "-1,00"))
+        (self.folder / "._a.csv").write_bytes(b"\x00\x05\x16\x07")
+
+        view = self.household.view()
+
+        self.assertEqual(view.unread_files, ())
+        self.assertEqual(view.total_spent, Decimal(1))
 
     def test_a_file_that_cannot_be_opened_is_listed(self):
         (self.folder / "ordner.csv").mkdir()

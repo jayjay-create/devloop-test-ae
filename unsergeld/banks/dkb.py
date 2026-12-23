@@ -55,6 +55,6 @@ class Dkb:
                     bank_has_counter_iban=True,
                 )
             )
-        first = table.preamble[0] if table.preamble else []
+        first = table.preamble[0][1] if table.preamble else []
         account = first[1] if len(first) > 1 else ""
         return Statement(account or None, tuple(bookings))
