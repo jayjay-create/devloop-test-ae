@@ -35,6 +35,10 @@ _HEADERS = {
 _MONTH = re.compile(r"([0-9]{4})-(0[1-9]|1[0-2])")
 
 
+_RESTARTED = (
+    "Das Programm wurde inzwischen neu gestartet. "
+    "Es ist noch nichts gespeichert, bitte klick noch einmal."
+)
 _MAX_BODY = 65536
 _LENGTH = re.compile(r"[0-9]{1,9}")
 
@@ -157,9 +161,6 @@ class _Handler(BaseHTTPRequestHandler):
         self._show(status, month, message)
 
     def do_POST(self) -> None:
-        if self.path not in _COMMANDS:
-            self.send_error(HTTPStatus.NOT_FOUND)
-            return
         lengths = self.headers.get_all("Content-Length", [])
         if len(lengths) != 1 or not _LENGTH.fullmatch(lengths[0]):
             self.send_error(HTTPStatus.LENGTH_REQUIRED)
@@ -170,11 +171,8 @@ class _Handler(BaseHTTPRequestHandler):
         # Read before any refusal: unread bytes would cut the answer off.
         body = self.rfile.read(int(lengths[0])).decode("ascii", "replace")
         fields = parse_qs(body, keep_blank_values=True)
-        # Both keep a foreign web page from changing anything through the browser.
-        own_origin = [f"http://{self.headers['Host']}"]
-        if self.headers.get_all("Origin", []) != own_origin or not (
-            secrets.compare_digest(_field(fields, "csrf").encode(), self._csrf.encode())
-        ):
+        # Keeps a foreign web page from changing anything through the browser.
+        if self.headers.get_all("Origin", []) != [f"http://{self.headers['Host']}"]:
             self.send_error(HTTPStatus.FORBIDDEN)
             return
         try:
@@ -183,10 +181,31 @@ class _Handler(BaseHTTPRequestHandler):
             month = None
         # A refused form comes back as it was sent.
         typed, chosen = None, None
-        if self.path == "/settings":
+        # /budget and /own: pages of an earlier version still send to them.
+        if self.path == "/budget" and "amount" in fields:
+            name = budget_field(_field(fields, "category"))
+            typed = {name: _field(fields, "amount")}
+        elif self.path in ("/settings", "/own"):
             typed = {name: values[0] for name, values in fields.items()}
         elif self.path == "/categorise":
             chosen = (_field(fields, "token"), _field(fields, "category"))
+        # Only our own pages hold the token of this start. Asked before the path,
+        # so that the forms of an earlier version are answered this way too.
+        sent = _field(fields, "csrf").encode()
+        if not secrets.compare_digest(sent, self._csrf.encode()):
+            if typed is not None:
+                # What counts as shown here is what is stored now, so that the
+                # next click saves every field that differs from it.
+                typed = {
+                    name: value
+                    for name, value in typed.items()
+                    if not name.startswith(shown_field(""))
+                }
+            self._show(HTTPStatus.FORBIDDEN, month, _RESTARTED, typed, chosen)
+            return
+        if self.path not in _COMMANDS:
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
         try:
             self._household.apply(*_COMMANDS[self.path](fields))
         except InputError as error:

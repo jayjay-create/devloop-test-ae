@@ -44,6 +44,10 @@ is written; the rest keeps what was saved meanwhile, for instance in a second
 tab. Where one field is invalid, nothing is saved, everything typed stays and
 the page names the field.
 
+A form sent from a page that was opened before the program was restarted saves
+nothing. The page then says so and keeps what you typed or chose; click once
+more. Every field that differs from what is stored is then written.
+
 What you enter is kept in `unser-geld.json` in the folder with the statements. A
 damaged file is reported on the page and left as it is.
 

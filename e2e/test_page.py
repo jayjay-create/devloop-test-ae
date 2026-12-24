@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -238,6 +239,51 @@ class PageTest(unittest.TestCase):
                     for name, amount in typed.items():
                         expect(fields[name]).to_have_value(amount)
                     page.close()
+            browser.close()
+
+    def test_a_page_from_before_a_restart_says_so_and_the_next_click_saves(self):
+        typed = {"Wohnen": "900,00", "Freizeit": "50,00"}
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page()
+            page.goto(self.url + "?monat=2026-11")
+            page.get_by_text("Einstellungen").click()
+            fields = {
+                name: page.get_by_label(f"Budget {name} in Euro") for name in typed
+            }
+            for name, amount in typed.items():
+                fields[name].fill(amount)
+            self.server.terminate()
+            self.server.wait()
+            port = str(urlsplit(self.url).port)
+            self.assertEqual(self.serve(port)[1], self.url)
+            save = page.get_by_role("button", name="Speichern")
+            note = page.get_by_text(
+                "Das Programm wurde inzwischen neu gestartet. "
+                "Es ist noch nichts gespeichert, bitte klick noch einmal."
+            )
+
+            with page.expect_navigation():
+                save.click()
+
+            expect(note).to_be_visible()
+            for name, amount in typed.items():
+                expect(fields[name]).to_have_value(amount)
+            self.assertFalse((self.folder / "unser-geld.json").exists())
+
+            # A reload sends the old form again and must not leave one stuck.
+            page.reload()
+
+            expect(note).to_be_visible()
+            with page.expect_navigation():
+                save.click()
+
+            expect(note).to_have_count(0)
+            # Afresh: a refused page would show the typed values, too.
+            page.goto(self.url + "?monat=2026-11")
+            page.get_by_text("Einstellungen").click()
+            for name, amount in typed.items():
+                expect(fields[name]).to_have_value(amount)
             browser.close()
 
     def test_nothing_breaks_apart_or_scrolls_sideways_at_320_pixels(self):

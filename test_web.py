@@ -22,6 +22,10 @@ HEADER = (
 )
 TODAY = date(2026, 12, 23)
 CATEGORIES = ("Wohnen", "Lebensmittel", "Mobilität", "Freizeit", "Sonstiges")
+RESTARTED = (
+    "Das Programm wurde inzwischen neu gestartet. "
+    "Es ist noch nichts gespeichert, bitte klick noch einmal."
+)
 # The settings form with nothing typed into it: each field and what it showed.
 FIELDS = (*(f"budget-{name}" for name in CATEGORIES), "ibans", "names")
 BLANK = dict.fromkeys([*FIELDS, *(f"shown-{name}" for name in FIELDS)], "")
@@ -188,13 +192,20 @@ class ServerTest(unittest.TestCase):
         for method, path, status, message in (
             ("GET", "/fremd", 404, "Seite nicht gefunden"),
             ("PUT", "/", 501, "Anfrage abgelehnt"),
-            ("POST", "/", 404, "Seite nicht gefunden"),
         ):
             with self.subTest(method=method, path=path):
                 response, body = self.request(path, method)
 
                 self.assertEqual(response.status, status)
                 self.assertIn(message, body)
+
+    def test_a_form_of_this_start_to_another_path_is_refused_in_german(self):
+        for path in ("/", "/budget", "/own"):
+            with self.subTest(path=path):
+                response, body = self.post(path, {"csrf": self.csrf()})
+
+                self.assertEqual(response.status, 404)
+                self.assertIn("Seite nicht gefunden", body)
 
     def test_every_answer_carries_the_security_headers(self):
         for path in ("/", "/fremd"):
@@ -457,7 +468,7 @@ class ServerTest(unittest.TestCase):
 
                 self.assertEqual(response.headers["Location"], "/")
 
-    def assert_refused(self, status, fields, **request):
+    def assert_refused(self, status, fields, says="Anfrage abgelehnt", **request):
         self.doubtful()
         for path in ("/confirm", "/exclude", "/categorise", "/settings"):
             with self.subTest(path=path, **request):
@@ -473,7 +484,7 @@ class ServerTest(unittest.TestCase):
                 response, body = self.post(path, form, **request)
 
                 self.assertEqual(response.status, status)
-                self.assertIn("Anfrage abgelehnt", body)
+                self.assertIn(says, body)
                 self.assertIsNone(self.data())
 
     def test_a_post_with_a_foreign_origin_changes_nothing(self):
@@ -488,10 +499,157 @@ class ServerTest(unittest.TestCase):
             with self.subTest(origin=origin):
                 self.assert_refused(403, {"csrf": self.csrf()}, origin=origin)
 
-    def test_a_post_without_the_token_changes_nothing(self):
+    def test_a_post_without_the_token_changes_nothing_and_says_why(self):
         for fields in ({}, {"csrf": ""}, {"csrf": "falsch"}, {"csrf": "ä"}):
             with self.subTest(fields=fields):
-                self.assert_refused(403, fields)
+                self.assert_refused(403, fields, says=RESTARTED)
+
+    def test_a_foreign_origin_gets_no_note_about_a_new_start(self):
+        for path in ("/settings", "/budget", "/fremd"):
+            with self.subTest(path=path):
+                form = {**BLANK, "csrf": "alt", "budget-Wohnen": "1"}
+
+                response, body = self.post(path, form, origin="http://example.org")
+
+                self.assertEqual(response.status, 403)
+                self.assertIn("Anfrage abgelehnt", body)
+                self.assertNotIn(RESTARTED, body)
+                self.assertIsNone(self.data())
+
+    def from_an_earlier_start(self, changes):
+        """The settings form of a page that does not know this start's token."""
+        return {**self.settings(changes), "csrf": "alt"}
+
+    def test_the_note_keeps_what_was_typed_into_the_settings(self):
+        ibans = "DE00 0000 0000 0000 0000 00\r\nDE11 1111"
+        budgets = dict.fromkeys(CATEGORIES, "") | {"Wohnen": '"<b>', "Freizeit": "50"}
+        typed = {f"budget-{name}": text for name, text in budgets.items()}
+        form = self.from_an_earlier_start({**typed, "ibans": ibans, "names": "Erika"})
+
+        response, body = self.post("/settings", form)
+
+        self.assertEqual(response.status, 403)
+        self.assertIn(RESTARTED, body)
+        self.assertEqual(
+            self.budget_fields(body),
+            {name: html.escape(text) for name, text in budgets.items()},
+        )
+        self.assertIn(f">\n{ibans}</textarea>", body)
+        self.assertIn(">\nErika</textarea>", body)
+        self.assertIn('<details class="more" open><summary>Einstellungen', body)
+        self.assertIsNone(self.data())
+
+    def test_the_note_stands_on_the_page_of_the_forms_month(self):
+        self.write("a.csv", row("02.11.2026", "-5,00"))
+        form = self.from_an_earlier_start({"monat": "2026-11"})
+
+        _, body = self.post("/settings", form)
+
+        self.assertIn("<span>November 2026</span>", body)
+
+    def test_after_the_note_every_field_that_differs_is_saved(self):
+        self.save({"budget-Wohnen": "900", "budget-Freizeit": "50", "names": "Erika"})
+        older = self.from_an_earlier_start({"budget-Sonstiges": "7"})
+        # Saved meanwhile: what the old page still holds differs from it now.
+        self.save({"budget-Wohnen": "1", "names": "Alex"})
+        _, body = self.post("/settings", older)
+
+        response, _ = self.post("/settings", {**self.shown(body), "csrf": self.csrf()})
+
+        self.assertEqual(response.status, 303)
+        self.assertEqual(
+            self.stored(),
+            ({"Wohnen": "900.00", "Freizeit": "50", "Sonstiges": "7"}, [], ["Erika"]),
+        )
+
+    def test_the_note_keeps_the_chosen_category_and_its_list_unfolded(self):
+        self.write(
+            "a.csv",
+            row("02.12.2026", "-5,00", "Kino", "Karten"),
+            row("03.12.2026", "4,00", "Erika Muster", "Anteil"),
+        )
+        (spending, _, _), (income, _, _) = self.forms(self.page())
+        before = {each: said for each, said, _ in self.forms(self.page())}
+        for place, token, summary in (
+            ("category", spending, "<details open><summary>1 Buchung</summary>"),
+            ("income", income, '<details class="more" open><summary>Einnahmen'),
+        ):
+            with self.subTest(place=place):
+                form = {"csrf": "alt", "token": token, "category": "Wohnen"}
+
+                response, body = self.post("/categorise", form)
+
+                self.assertEqual(response.status, 403)
+                chosen = {each: said for each, said, _ in self.forms(body)}
+                self.assertEqual(chosen, {**before, token: ["Wohnen"]})
+                self.assertEqual(body.count(" open>"), 1)
+                self.assertIn(summary, body)
+                self.assertIsNone(self.data())
+
+        form = {**self.hidden_fields(body), "token": spending, "category": "Wohnen"}
+        response, _ = self.post("/categorise", form)
+
+        self.assertEqual(response.status, 303)
+        self.assertIn('<h3>Wohnen</h3><span class="sum">5 €</span>', self.page())
+
+    def test_an_answer_button_can_be_pressed_again_after_the_note(self):
+        self.doubtful()
+        token = self.card_token()
+        for path, left_out in (("/exclude", True), ("/confirm", False)):
+            with self.subTest(path=path):
+                before = self.data()
+
+                response, body = self.post(path, {"csrf": "alt", "token": token})
+
+                self.assertEqual(response.status, 403)
+                self.assertIn(RESTARTED, body)
+                self.assertNotIn(" open>", body)
+                self.assertEqual(self.data(), before)
+                csrf = re.search(r'name="csrf" value="([^"]+)"', body)[1]
+                response, _ = self.post(path, {"csrf": csrf, "token": token})
+                self.assertEqual(response.status, 303)
+                self.assertEqual("Nicht gezählt (1)" in self.page(), left_out)
+
+    def test_an_old_budget_form_gets_the_note_and_keeps_the_amount(self):
+        self.save({"budget-Wohnen": "900", "names": "Erika"})
+        before = self.data()
+        # As the page sent it before there was one form for all settings.
+        old = {"csrf": "alt", "monat": "2026-12", "category": "Freizeit"}
+
+        response, body = self.post("/budget", {**old, "amount": "1.234,5"})
+
+        self.assertEqual(response.status, 403)
+        self.assertIn(RESTARTED, body)
+        fields = self.budget_fields(body)
+        self.assertEqual((fields["Wohnen"], fields["Freizeit"]), ("900,00", "1.234,5"))
+        self.assertIn(">\nErika</textarea>", body)
+        self.assertIn('<details class="more" open><summary>Einstellungen', body)
+        self.assertEqual(self.data(), before)
+        response, _ = self.post("/settings", {**self.shown(body), "csrf": self.csrf()})
+        self.assertEqual(response.status, 303)
+        self.assertEqual(self.budgets(), {"Wohnen": "900", "Freizeit": "1234.5"})
+
+    def test_an_old_form_of_ibans_and_names_gets_the_note_and_keeps_them(self):
+        self.save({"budget-Wohnen": "900"})
+        before = self.data()
+        iban = "DE00 0000 0000 0000 0000 00"
+        old = {"csrf": "alt", "monat": "2026-12", "ibans": iban, "names": "Erika"}
+
+        response, body = self.post("/own", old)
+
+        self.assertEqual(response.status, 403)
+        self.assertIn(RESTARTED, body)
+        self.assertIn(f">\n{iban}</textarea>", body)
+        self.assertIn(">\nErika</textarea>", body)
+        self.assertEqual(self.budget_fields(body)["Wohnen"], "900,00")
+        self.assertIn('<details class="more" open><summary>Einstellungen', body)
+        self.assertEqual(self.data(), before)
+        response, _ = self.post("/settings", {**self.shown(body), "csrf": self.csrf()})
+        self.assertEqual(response.status, 303)
+        self.assertEqual(
+            self.stored(),
+            ({"Wohnen": "900"}, ["DE00000000000000000000"], ["Erika"]),
+        )
 
     def test_a_post_of_no_plausible_size_changes_nothing(self):
         for length, status in (("", 411), ("x", 411), ("-1", 411), ("65537", 413)):

@@ -469,6 +469,7 @@ def _values(name: str, stored: str, sent: dict[str, str]) -> tuple[str, str]:
 
     A refused page keeps what its form sent as shown: only that way an
     untouched field still counts as untouched when the form is sent again.
+    Where sent says nothing about that, what is stored counts as shown.
     """
     value, shown = stored, stored
     if name in sent:
