@@ -604,12 +604,68 @@ class ServerTest(unittest.TestCase):
 
                 self.assertEqual(response.status, 403)
                 self.assertIn(RESTARTED, body)
-                self.assertNotIn(" open>", body)
+                # "/confirm" is sent for the booking "/exclude" has left out.
+                self.assertEqual(" open>" in body, path == "/confirm")
                 self.assertEqual(self.data(), before)
                 form = {"csrf": self.csrf(body), "token": token}
                 response, _ = self.post(path, form)
                 self.assertEqual(response.status, 303)
                 self.assertEqual("Nicht gezählt (1)" in self.page(), left_out)
+
+    def test_after_the_note_only_a_left_out_booking_unfolds_its_list(self):
+        self.write(
+            "a.csv",
+            row("02.12.2026", "-8,40", "Bäckerei Beispiel", "Brot"),
+            row("02.12.2026", "-8,40", "Bäckerei Beispiel", "Kuchen"),
+            row("03.12.2026", "-9,00", "Kiosk", "eins"),
+            row("03.12.2026", "-9,00", "Kiosk", "zwei"),
+        )
+        left_out = self.card_token()
+        self.post("/exclude", {"csrf": self.csrf(), "token": left_out})
+        unfolded = '<details class="more" open><summary>Nicht gezählt (1)'
+        for place, token, expected in (
+            ("card", self.card_token(), False),
+            ("list", left_out, True),
+        ):
+            with self.subTest(place=place):
+                _, body = self.post("/confirm", {"csrf": "alt", "token": token})
+
+                self.assertIn("Nicht gezählt (1)", body)
+                self.assertEqual(unfolded in body, expected)
+                self.assertEqual(body.count(" open>"), int(expected))
+
+    def test_a_length_that_is_none_is_refused_before_a_foreign_origin(self):
+        for length, status in (("", 411), ("x", 411), ("65537", 413)):
+            with self.subTest(length=length):
+                response, _ = self.post(
+                    "/settings", {}, origin="http://example.org", length=length
+                )
+
+                self.assertEqual(response.status, status)
+
+    def test_a_setting_sent_emptied_stays_empty_after_the_note(self):
+        iban = "DE00 0000 0000 0000 0000 00"
+        self.save({"budget-Wohnen": "900", "ibans": iban, "names": "Erika"})
+        form = self.from_an_earlier_start(
+            {"budget-Wohnen": "", "ibans": "", "names": ""}
+        )
+
+        _, body = self.post("/settings", form)
+
+        shown = self.shown(body)
+        for field in ("budget-Wohnen", "ibans", "names"):
+            with self.subTest(field=field):
+                self.assertEqual(shown[field], "")
+                self.assertNotEqual(shown[f"shown-{field}"], "")
+
+    def test_an_old_budget_form_sent_emptied_stays_empty(self):
+        self.save({"budget-Wohnen": "900"})
+        old = {"csrf": "alt", "monat": "2026-12", "category": "Wohnen"}
+
+        _, body = self.post("/budget", {**old, "amount": ""})
+
+        self.assertEqual(self.budget_fields(body)["Wohnen"], "")
+        self.assertIn('<details class="more" open><summary>Einstellungen', body)
 
     def test_an_old_budget_form_gets_the_note_and_keeps_the_amount(self):
         self.save({"budget-Wohnen": "900", "names": "Erika"})

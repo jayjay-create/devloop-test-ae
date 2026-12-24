@@ -201,7 +201,9 @@ class _Handler(BaseHTTPRequestHandler):
                     for name, value in typed.items()
                     if not is_shown_field(name)
                 }
-            self._show(HTTPStatus.FORBIDDEN, month, _RESTARTED, typed, chosen)
+            # Only /confirm is also sent from a list that is folded.
+            pressed = _field(fields, "token") if self.path == "/confirm" else ""
+            self._show(HTTPStatus.FORBIDDEN, month, _RESTARTED, typed, chosen, pressed)
             return
         if self.path not in _COMMANDS:
             self.send_error(HTTPStatus.NOT_FOUND)
@@ -225,13 +227,14 @@ class _Handler(BaseHTTPRequestHandler):
         message: str,
         typed: dict[str, str] | None = None,
         chosen: tuple[str, str] | None = None,
+        pressed: str = "",
     ) -> None:
         try:
             view = self._household.view(month)
         except OSError:
             status = HTTPStatus.INTERNAL_SERVER_ERROR
             view, message = None, "Der Ordner kann nicht gelesen werden"
-        page = render(view, self._today(), message, self._csrf, typed, chosen)
+        page = render(view, self._today(), message, self._csrf, typed, chosen, pressed)
         self._answer(status, page)
 
     def send_error(
