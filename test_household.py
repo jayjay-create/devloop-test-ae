@@ -1277,6 +1277,7 @@ class BudgetTest(CategoryCase):
         self.household.apply(SetOwn(("DE00000000000000000000",), ("Erika Muster",)))
 
         self.household.apply(SetOwn(None, ("Alex Muster",)))
+        self.assertEqual(self.household.view().own_ibans, ("DE00000000000000000000",))
         self.household.apply(SetOwn(("DE11111111111111111111",), None))
 
         view = self.household.view()

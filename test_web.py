@@ -680,7 +680,8 @@ class ServerTest(unittest.TestCase):
         filled |= {"ibans": "DE00 0000 0000 0000 0000 00", "names": "Erika Muster"}
         self.save(filled)
         before = self.data()
-        stored = self.shown(self.page())
+        stored = dict.fromkeys((f"budget-{name}" for name in CATEGORIES), "900,00")
+        stored |= {"ibans": "DE00000000000000000000", "names": "Erika Muster"}
         for field in BLANK:
             with self.subTest(field=field):
                 # Changed, so that storing the other fields would show.
