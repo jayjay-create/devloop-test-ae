@@ -37,7 +37,7 @@ test-file:
 
 test-one:
 	@test -n "$(NAME)" || { echo "NAME=<test name> is missing." >&2; false; }
-	python3 -B -m unittest -k "$(NAME)"
+	.venv/bin/python -B -m unittest -k "$(NAME)" $(wildcard test_*.py) e2e/test_page.py
 
 test-e2e:
 	python3 -B -m unittest test_ausgaben.CommandLineTest
