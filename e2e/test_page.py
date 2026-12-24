@@ -71,16 +71,20 @@ class PageTest(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         shutil.copytree(PROJECT / "beispiele", temporary.name, dirs_exist_ok=True)
+        self.folder = Path(temporary.name)
+        self.server, self.url = self.serve("0")
+
+    def serve(self, port):
+        """A started program and the address it prints."""
         server = subprocess.Popen(  # noqa: S603 - our own program
-            [sys.executable, "-B", "-m", "unsergeld", temporary.name, "--port", "0"],
+            [sys.executable, "-B", "-m", "unsergeld", self.folder, "--port", port],
             stdout=subprocess.PIPE,
             encoding="utf-8",
             cwd=PROJECT,
         )
         self.addCleanup(server.communicate)
         self.addCleanup(server.terminate)
-        self.url = server.stdout.readline().strip()
-        self.folder = Path(temporary.name)
+        return server, server.stdout.readline().strip()
 
     def test_the_page_shows_the_figures_of_the_sample_files(self):
         with sync_playwright() as playwright:
