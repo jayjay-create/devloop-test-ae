@@ -228,6 +228,8 @@ class PageTest(unittest.TestCase):
                         else:
                             fields["Freizeit"].press("Enter")
 
+                    # Afresh: a refused page would show the typed values, too.
+                    page.goto(self.url + "?monat=2026-11")
                     page.get_by_text("Einstellungen").click()
                     for name, amount in typed.items():
                         expect(fields[name]).to_have_value(amount)
