@@ -1260,6 +1260,19 @@ class BudgetTest(CategoryCase):
             {"Wohnen": Decimal(950), "Freizeit": Decimal("50.5")},
         )
 
+    def test_where_one_command_of_several_is_refused_nothing_is_saved(self):
+        self.budget("Wohnen", "900")
+        before = (self.folder / "unser-geld.json").read_bytes()
+
+        with self.assertRaisesRegex(InputError, "Budget Freizeit: .*nicht negativ"):
+            self.household.apply(
+                SetBudget("Wohnen", Decimal(1000)),
+                SetBudget("Freizeit", Decimal(-1)),
+                SetOwn((), ("Erika Muster",)),
+            )
+
+        self.assertEqual((self.folder / "unser-geld.json").read_bytes(), before)
+
     def test_a_budget_that_cannot_be_is_refused(self):
         self.budget("Wohnen", "900")
         before = (self.folder / "unser-geld.json").read_bytes()

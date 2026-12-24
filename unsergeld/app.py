@@ -64,14 +64,18 @@ def _own(ibans: tuple[str, ...], names: tuple[str, ...]) -> Own:
     )
 
 
+def check_budget(category: str, amount: Decimal | None) -> None:
+    if amount is not None and amount < 0:
+        raise InputError(f"Budget {category}: Ein Budget kann nicht negativ sein")
+
+
 def _budget(data: Data, category: str, amount: Decimal | None) -> Data:
     if category not in CATEGORIES:
         raise InputError(f"Keine Kategorie: {category}")
+    check_budget(category, amount)
     budgets = dict(data.budgets)
     if amount is None:
         budgets.pop(category, None)
-    elif amount < 0:
-        raise InputError("Ein Budget kann nicht negativ sein")
     else:
         # "-0" is nothing, and is not written back with its sign.
         budgets[category] = amount.copy_abs()
@@ -149,23 +153,27 @@ class Household:
             days_left=days_left,
         )
 
-    def apply(self, command: Command) -> None:
-        """Raises InputError with a German message."""
+    def apply(self, *commands: Command) -> None:
+        """All of them or none; raises InputError with a German message."""
         # One after another, so that no change gets lost between load and save.
         with self._lock:
             data = self._store.load()
-            match command:
-                case Confirm(token):
-                    data = self._decide(data, token, counts=True)
-                case Exclude(token):
-                    data = self._decide(data, token, counts=False)
-                case Categorise(token, category):
-                    data = self._categorise(data, token, category)
-                case SetBudget(category, amount):
-                    data = _budget(data, category, amount)
-                case SetOwn(ibans, names):
-                    data = replace(data, own=_own(ibans, names))
+            for command in commands:
+                data = self._applied(data, command)
             self._store.save(data)
+
+    def _applied(self, data: Data, command: Command) -> Data:
+        match command:
+            case Confirm(token):
+                return self._decide(data, token, counts=True)
+            case Exclude(token):
+                return self._decide(data, token, counts=False)
+            case Categorise(token, category):
+                return self._categorise(data, token, category)
+            case SetBudget(category, amount):
+                return _budget(data, category, amount)
+            case SetOwn(ibans, names):
+                return replace(data, own=_own(ibans, names))
 
     def _decide(self, data: Data, wanted: str, counts: bool) -> Data:
         keyed, _ = self._find(data, wanted)
