@@ -468,10 +468,6 @@ def shown_field(name: str) -> str:
     return f"shown-{name}"
 
 
-def is_shown_field(name: str) -> bool:
-    return name.startswith(shown_field(""))
-
-
 def _values(name: str, stored: str, sent: dict[str, str]) -> tuple[str, str]:
     """What a settings field holds and the hidden field that says what it showed.
 

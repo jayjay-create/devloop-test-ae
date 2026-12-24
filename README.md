@@ -46,7 +46,9 @@ the page names the field.
 
 A form sent from a page that was opened before the program was restarted saves
 nothing. The page then says so and keeps what you typed or chose; click once
-more. Every field that differs from what is stored is then written.
+more. As always, only what you changed is written. A page left open from before
+there was one `Speichern` button does not say what you changed: each field it
+sends that differs from what is stored is written.
 
 What you enter is kept in `unser-geld.json` in the folder with the statements. A
 damaged file is reported on the page and left as it is.

@@ -23,7 +23,7 @@ from unsergeld.model import (
     SetBudget,
     SetOwn,
 )
-from unsergeld.web.page import budget_field, is_shown_field, render, shown_field
+from unsergeld.web.page import budget_field, render, shown_field
 
 _HEADERS = {
     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; "
@@ -193,14 +193,6 @@ class _Handler(BaseHTTPRequestHandler):
         # so that the forms of an earlier version are answered this way too.
         sent = _field(fields, "csrf").encode()
         if not secrets.compare_digest(sent, self._csrf.encode()):
-            if typed is not None:
-                # What counts as shown here is what is stored now, so that the
-                # next click saves every field that differs from it.
-                typed = {
-                    name: value
-                    for name, value in typed.items()
-                    if not is_shown_field(name)
-                }
             # Only /confirm is also sent from a list that is folded.
             pressed = _field(fields, "token") if self.path == "/confirm" else ""
             self._show(HTTPStatus.FORBIDDEN, month, _RESTARTED, typed, chosen, pressed)

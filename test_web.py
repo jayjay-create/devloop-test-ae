@@ -548,19 +548,21 @@ class ServerTest(unittest.TestCase):
 
         self.assertIn("<span>November 2026</span>", body)
 
-    def test_after_the_note_every_field_that_differs_is_saved(self):
-        self.save({"budget-Wohnen": "900", "budget-Freizeit": "50", "names": "Erika"})
-        older = self.from_an_earlier_start({"budget-Sonstiges": "7"})
-        # Saved meanwhile: what the old page still holds differs from it now.
-        self.save({"budget-Wohnen": "1", "names": "Alex"})
+    def test_after_the_note_only_what_was_changed_on_the_old_page_is_saved(self):
+        iban, other = "DE00000000000000000000", "DE11111111111111111111"
+        self.save({"budget-Wohnen": "900", "ibans": iban, "names": "Erika"})
+        older = self.from_an_earlier_start({"budget-Freizeit": "50"})
+        # Another page saves what the old one does not touch.
+        self.save({"budget-Wohnen": "1", "ibans": other, "names": "Alex"})
         _, body = self.post("/settings", older)
 
-        response, _ = self.post("/settings", {**self.shown(body), "csrf": self.csrf()})
+        response, _ = self.post(
+            "/settings", {**self.shown(body), "csrf": self.csrf(body)}
+        )
 
         self.assertEqual(response.status, 303)
         self.assertEqual(
-            self.stored(),
-            ({"Wohnen": "900.00", "Freizeit": "50", "Sonstiges": "7"}, [], ["Erika"]),
+            self.stored(), ({"Wohnen": "1", "Freizeit": "50"}, [other], ["Alex"])
         )
 
     def test_the_note_keeps_the_chosen_category_and_its_list_unfolded(self):
