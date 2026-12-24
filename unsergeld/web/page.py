@@ -97,12 +97,11 @@ border:1px solid var(--line);border-radius:999px;padding:7px 18px;cursor:pointer
 input,textarea{font:inherit;color:inherit;background:var(--soft);
 border:1px solid var(--line);border-radius:12px;padding:10px 14px}
 input{display:block;width:100%;max-width:14em}
-.budget{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 14px}
-.budget label{margin:8px 0 0}
 button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--warn);
 outline-offset:2px}
 .doubt{color:var(--warn)}
 label{display:block;margin:16px 0}
+.budget{margin:0;padding-top:8px}
 textarea{display:block;width:100%}
 """
 
@@ -455,42 +454,57 @@ def _area(name: str, label: str, content: str) -> str:
     return f'<label>{label}<textarea name="{name}" rows="3">\n{text}</textarea></label>'
 
 
-def _budgets(view: View, csrf: str, typed: tuple[str, str] | None) -> str:
-    """One form per category, so that a refusal concerns one field only."""
+def budget_field(category: str) -> str:
+    """The name under which the settings form sends a budget."""
+    return f"budget-{category}"
+
+
+def shown_field(name: str) -> str:
+    """The name under which the settings form sends back what a field showed."""
+    return f"shown-{name}"
+
+
+def _values(name: str, stored: str, sent: dict[str, str]) -> tuple[str, str]:
+    """What a settings field holds and the hidden field that says what it showed.
+
+    A refused page keeps what its form sent as shown: only that way an
+    untouched field still counts as untouched when the form is sent again.
+    """
+    value, shown = stored, stored
+    if name in sent:
+        value, shown = sent[name], sent.get(shown_field(name), stored)
+    hidden = f'<input type="hidden" name="{shown_field(name)}" value="{escape(shown)}">'
+    return value, hidden
+
+
+def _budgets(view: View, sent: dict[str, str]) -> str:
     stored = dict(view.budgets)
-    forms = []
+    fields = []
     for name in CATEGORIES:
-        value = format_amount(stored[name]) if name in stored else ""
-        if typed is not None and typed[0] == name:
-            value = typed[1]
-        forms.append(
-            f'<form class="budget" method="post" action="/budget">'
-            f"{_hidden(csrf, view.month)}"
-            f'<input type="hidden" name="category" value="{name}">'
-            f"<label>Budget {name} in Euro"
-            f'<input name="amount" inputmode="decimal" autocomplete="off" '
-            f'value="{escape(value)}"></label><button>Übernehmen</button></form>'
+        amount = format_amount(stored[name]) if name in stored else ""
+        value, shown = _values(budget_field(name), amount, sent)
+        fields.append(
+            f'<label class="budget">Budget {name} in Euro'
+            f'<input name="{budget_field(name)}" inputmode="decimal" '
+            f'autocomplete="off" value="{escape(value)}"></label>{shown}'
         )
     hint = "Ein Budget gilt für jeden Monat. Ein leeres Feld heißt: kein Budget."
-    return f"<p><small>{hint}</small></p>{''.join(forms)}"
+    return f"<p><small>{hint}</small></p>{''.join(fields)}"
 
 
-def _settings(
-    view: View,
-    csrf: str,
-    typed: tuple[str, str] | None,
-    budget: tuple[str, str] | None,
-) -> str:
-    stored = ("\n".join(view.own_ibans), "\n".join(view.own_names))
-    ibans, names = typed or stored
+def _settings(view: View, csrf: str, typed: dict[str, str] | None) -> str:
+    """One form, so that one button saves all of it."""
+    sent = typed or {}
+    ibans, shown_ibans = _values("ibans", "\n".join(view.own_ibans), sent)
+    names, shown_names = _values("names", "\n".join(view.own_names), sent)
     form = (
-        f'<form method="post" action="/own">{_hidden(csrf, view.month)}'
-        f"{_area('ibans', 'Eigene IBANs, eine je Zeile', ibans)}"
-        f"{_area('names', 'Eigene Namen, einer je Zeile', names)}"
+        f'<form method="post" action="/settings">{_hidden(csrf, view.month)}'
+        f"{_budgets(view, sent)}"
+        f"{_area('ibans', 'Eigene IBANs, eine je Zeile', ibans)}{shown_ibans}"
+        f"{_area('names', 'Eigene Namen, einer je Zeile', names)}{shown_names}"
         "<button>Speichern</button></form>"
     )
-    unfolded = typed is not None or budget is not None
-    return _fold("Einstellungen", _budgets(view, csrf, budget) + form, unfolded)
+    return _fold("Einstellungen", form, typed is not None)
 
 
 def _unread(view: View) -> str:
@@ -515,15 +529,14 @@ def render(
     today: date,
     message: str = "",
     csrf: str = "",
-    typed: tuple[str, str] | None = None,
+    typed: dict[str, str] | None = None,
     chosen: tuple[str, str] | None = None,
-    budget: tuple[str, str] | None = None,
 ) -> str:
     """Without a view the page holds the message only.
 
-    typed: what a refused settings form held, shown in place of what is stored.
+    typed: what a refused settings form held, by field name, shown in place of
+    what is stored.
     chosen: the same for a refused category form, as token and category.
-    budget: the same for a refused budget form, as category and amount.
     """
     choice = body = ""
     if view is not None and view.data_error:
@@ -540,7 +553,7 @@ def render(
             + _asks(view, today, csrf)
             + _income(view, forms)
             + _not_counted(view, csrf)
-            + _settings(view, csrf, typed, budget)
+            + _settings(view, csrf, typed)
         )
     return (
         '<!doctype html>\n<html lang="de">\n<head>\n<meta charset="utf-8">\n'

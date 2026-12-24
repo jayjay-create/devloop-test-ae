@@ -101,8 +101,10 @@ class SetBudget:
 
 @dataclass(frozen=True)
 class SetOwn:
-    ibans: tuple[str, ...]
-    names: tuple[str, ...]
+    """None keeps what is stored."""
+
+    ibans: tuple[str, ...] | None
+    names: tuple[str, ...] | None
 
 
 @dataclass(frozen=True)

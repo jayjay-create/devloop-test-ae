@@ -36,9 +36,16 @@ Spending in a category without a budget does not lower what is left.
 
 Enter your own IBANs and names under "Einstellungen", so that money moved between
 your accounts does not count. A booking that may be a transfer or a duplicate
-counts and is listed under "Bitte kurz bestätigen" until you decide. What you
-enter is kept in `unser-geld.json` in the folder with the statements. A damaged
-file is reported on the page and left as it is.
+counts and is listed under "Bitte kurz bestätigen" until you decide.
+
+One click on `Speichern` under "Einstellungen", or Enter in a budget field,
+saves all budgets, IBANs and names together. Only what you changed on that page
+is written; the rest keeps what was saved meanwhile, for instance in a second
+tab. Where one field is invalid, nothing is saved, everything typed stays and
+the page names the field.
+
+What you enter is kept in `unser-geld.json` in the folder with the statements. A
+damaged file is reported on the page and left as it is.
 
 To try it, copy the invented files in `beispiele/` into a folder of your own and
 start the command with that folder. The IBAN of the invented ING account is

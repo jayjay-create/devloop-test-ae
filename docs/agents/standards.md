@@ -7,3 +7,5 @@
 - A rewrite of a file the users share keeps its access mode.
 - A form refused for one input comes back with everything typed.
 - Where a page could not read part of its input, it says nothing that holds only for complete input (no all-clear, no "there is nothing").
+- A form that sends several stored values at once writes only the ones changed on that page; an untouched one keeps what is stored meanwhile.
+- A browser test of saving loads the page afresh before it reads the values, since a refused page shows the typed values too.

@@ -21,6 +21,10 @@ HEADER = (
     "Verwendungszweck;Betrag;Währung"
 )
 TODAY = date(2026, 12, 23)
+CATEGORIES = ("Wohnen", "Lebensmittel", "Mobilität", "Freizeit", "Sonstiges")
+# The settings form with nothing typed into it: each field and what it showed.
+FIELDS = (*(f"budget-{name}" for name in CATEGORIES), "ibans", "names")
+BLANK = dict.fromkeys([*FIELDS, *(f"shown-{name}" for name in FIELDS)], "")
 
 
 def row(day, amount, counterparty="Beispielladen", purpose="Einkauf"):
@@ -243,6 +247,25 @@ class ServerTest(unittest.TestCase):
         path = self.folder / "unser-geld.json"
         return path.read_bytes() if path.exists() else None
 
+    def shown(self, page):
+        """What a browser would send of the settings form, nothing typed."""
+        fields = re.findall(r'<input name="(budget-[^"]+)"[^>]* value="([^"]*)"', page)
+        areas = re.findall(
+            r'<textarea name="(\w+)"[^>]*>\n(.*?)</textarea>', page, re.DOTALL
+        )
+        hidden = re.findall(
+            r'<input type="hidden" name="(shown-[^"]+)" value="([^"]*)"', page
+        )
+        found = [*fields, *areas, *hidden]
+        return {name: html.unescape(value) for name, value in found}
+
+    def settings(self, changes):
+        """The settings form as the page shows it, with the changes typed into it."""
+        return {**BLANK, **self.shown(self.page()), "csrf": self.csrf(), **changes}
+
+    def save(self, changes, **request):
+        return self.post("/settings", self.settings(changes), **request)
+
     def card_token(self, card=0):
         tokens = re.findall(r'name="token" value="([0-9a-f]{64})"', self.page())
         return tokens[2 * card] if len(tokens) > 2 * card else ""
@@ -280,7 +303,7 @@ class ServerTest(unittest.TestCase):
     def test_a_card_about_a_transfer_words_both_answers(self):
         self.write("a.csv", row("18.11.2026", "-300,00", "Alex Muster", "Geld"))
         self.write("b.csv", row("19.11.2026", "20,00", "Alex Muster", "Zurück"))
-        self.post("/own", {"csrf": self.csrf(), "names": "Alex Muster"})
+        self.save({"names": "Alex Muster"})
 
         page = self.page()
 
@@ -302,7 +325,7 @@ class ServerTest(unittest.TestCase):
             row("18.11.2025", "-3,00", "Alex Muster", "eins"),
             row("18.11.2025", "-3,00", "Alex Muster", ""),
         )
-        self.post("/own", {"csrf": self.csrf(), "names": "Alex Muster"})
+        self.save({"names": "Alex Muster"})
 
         page = self.page()
 
@@ -354,14 +377,25 @@ class ServerTest(unittest.TestCase):
         self.assertNotIn("Nicht gezählt", page)
 
     def test_a_refused_form_comes_back_with_everything_typed(self):
+        self.set_budget("Sonstiges", "70")
         ibans = "DE00 0000 0000 0000 0000 00\r\nDE11 1111"
         names = "Erika Muster\r\n</textarea><b>"
-        form = {"csrf": self.csrf(), "ibans": ibans, "names": names}
+        budgets = {
+            "Wohnen": "900",
+            "Lebensmittel": '"<b>',
+            "Mobilität": "1.234,5",
+            "Freizeit": "-5",
+            "Sonstiges": "",
+        }
+        typed = {f"budget-{name}": text for name, text in budgets.items()}
 
-        response, body = self.post("/own", form)
+        response, body = self.save({**typed, "ibans": ibans, "names": names})
 
         self.assertEqual(response.status, 400)
-        self.assertIn("Keine IBAN: DE11 1111", body)
+        self.assertEqual(
+            self.budget_fields(body),
+            {name: html.escape(text) for name, text in budgets.items()},
+        )
         self.assertIn('<details class="more" open><summary>Einstellungen', body)
         self.assertIn(f">\n{ibans}</textarea>", body)
         self.assertIn(">\nErika Muster\r\n&lt;/textarea&gt;&lt;b&gt;</textarea>", body)
@@ -375,7 +409,7 @@ class ServerTest(unittest.TestCase):
             row("03.12.2026", "-2,00", name, "<i zwei>"),
         )
         csrf = self.csrf()
-        self.post("/own", {"csrf": csrf, "names": name})
+        self.save({"names": name})
         self.post("/exclude", {"csrf": csrf, "token": self.card_token()})
 
         page = self.page()
@@ -395,13 +429,8 @@ class ServerTest(unittest.TestCase):
 
     def test_the_settings_show_what_is_stored(self):
         names = "Erika Muster\r\n</textarea><b>"
-        response, _ = self.post(
-            "/own",
-            {
-                "csrf": self.csrf(),
-                "ibans": "de00 0000 0000 0000 0000 00",
-                "names": names,
-            },
+        response, _ = self.save(
+            {"ibans": "de00 0000 0000 0000 0000 00", "names": names}
         )
 
         self.assertEqual(response.status, 303)
@@ -414,10 +443,8 @@ class ServerTest(unittest.TestCase):
         )
 
     def test_a_change_is_taken_from_localhost_too(self):
-        response, _ = self.post(
-            "/own",
-            {"csrf": self.csrf(), "names": "Erika Muster"},
-            host=f"localhost:{self.port}",
+        response, _ = self.save(
+            {"names": "Erika Muster"}, host=f"localhost:{self.port}"
         )
 
         self.assertEqual(response.status, 303)
@@ -426,21 +453,20 @@ class ServerTest(unittest.TestCase):
     def test_only_a_month_is_followed_back(self):
         for month in ("2026-13", "//example.org", "2026-12\r\nX: y"):
             with self.subTest(month=month):
-                form = {"csrf": self.csrf(), "monat": month}
-
-                response, _ = self.post("/own", form)
+                response, _ = self.save({"monat": month})
 
                 self.assertEqual(response.headers["Location"], "/")
 
     def assert_refused(self, status, fields, **request):
         self.doubtful()
-        for path in ("/confirm", "/exclude", "/categorise", "/budget", "/own"):
+        for path in ("/confirm", "/exclude", "/categorise", "/settings"):
             with self.subTest(path=path, **request):
                 form = {
                     "token": self.card_token(),
                     "category": "Freizeit",
+                    **BLANK,
+                    "budget-Freizeit": "1",
                     "names": "Fremd",
-                    "amount": "1",
                     **fields,
                 }
 
@@ -496,7 +522,7 @@ class ServerTest(unittest.TestCase):
         self.assertIn("Unser Geld", body)
 
     def test_something_that_is_no_iban_is_reported(self):
-        response, body = self.post("/own", {"csrf": self.csrf(), "ibans": "<i>"})
+        response, body = self.save({"ibans": "<i>"})
 
         self.assertEqual(response.status, 400)
         self.assertIn("Keine IBAN: &lt;i&gt;", body)
@@ -512,7 +538,7 @@ class ServerTest(unittest.TestCase):
         self.assertIn("unser-geld.json ist beschädigt", page)
         for part in ('class="big"', 'class="ask"', "Einstellungen", "<nav", "Bäckerei"):
             self.assertNotIn(part, page)
-        response, body = self.post("/own", {"csrf": csrf, "names": "Erika"})
+        response, body = self.save({"csrf": csrf, "names": "Erika"})
         self.assertEqual(response.status, 400)
         self.assertEqual(body.count("unser-geld.json ist beschädigt"), 1)
         self.assertEqual(self.data(), b"{")
@@ -522,25 +548,20 @@ class ServerTest(unittest.TestCase):
         self.folder.chmod(0o500)
         self.addCleanup(self.folder.chmod, 0o700)
 
-        response, body = self.post("/own", {"csrf": csrf, "names": "Erika"})
+        response, body = self.save({"csrf": csrf, "names": "Erika"})
 
         self.assertEqual(response.status, 500)
         self.assertIn("Die Änderung konnte nicht gespeichert werden", body)
 
     def set_budget(self, category, amount, **more):
-        form = {"csrf": self.csrf(), "category": category, "amount": amount, **more}
-        return self.post("/budget", form)
+        return self.save({f"budget-{category}": amount, **more})
 
     def budgets(self):
         return json.loads(self.data() or b"{}").get("budgets", {})
 
     def budget_fields(self, page):
-        """What each budget field holds, by category."""
-        found = re.findall(
-            r'action="/budget">.*?name="category" value="([^"]+)">'
-            r'.*?name="amount"[^>]* value="([^"]*)"',
-            page,
-        )
+        """What each budget field holds, by category, as it stands in the page."""
+        found = re.findall(r'<input name="budget-([^"]+)"[^>]* value="([^"]*)"', page)
         return dict(found)
 
     def test_a_budget_is_entered_in_german_and_the_month_is_returned_to(self):
@@ -548,9 +569,7 @@ class ServerTest(unittest.TestCase):
         before = self.page("/?monat=2026-11")
         self.assertEqual(
             self.budget_fields(before),
-            dict.fromkeys(
-                ["Wohnen", "Lebensmittel", "Mobilität", "Freizeit", "Sonstiges"], ""
-            ),
+            dict.fromkeys(CATEGORIES, ""),
         )
 
         response, _ = self.set_budget("Wohnen", " 1.200,50 ", monat="2026-11")
@@ -560,25 +579,174 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.budgets(), {"Wohnen": "1200.50"})
         self.assertEqual(self.budget_fields(self.page())["Wohnen"], "1.200,50")
 
-    def test_a_budget_form_without_its_amount_takes_nothing_away(self):
-        self.set_budget("Wohnen", "900")
-
-        response, body = self.post(
-            "/budget", {"csrf": self.csrf(), "category": "Wohnen"}
+    def test_one_request_stores_every_budget_iban_and_name(self):
+        response, _ = self.save(
+            {
+                "budget-Wohnen": "900",
+                "budget-Freizeit": "50,5",
+                "budget-Sonstiges": "1.200",
+                "ibans": "DE00 0000 0000 0000 0000 00\r\nDE11 1111 1111 1111 1111 11",
+                "names": "Erika Muster\r\nAlex Muster",
+            }
         )
 
+        self.assertEqual(response.status, 303)
+        self.assertEqual(
+            self.budgets(), {"Wohnen": "900", "Freizeit": "50.5", "Sonstiges": "1200"}
+        )
+        self.assertEqual(
+            json.loads(self.data())["own"],
+            {
+                "ibans": ["DE00000000000000000000", "DE11111111111111111111"],
+                "names": ["Erika Muster", "Alex Muster"],
+            },
+        )
+
+    def stored(self):
+        data = json.loads(self.data())
+        return data["budgets"], data["own"]["ibans"], data["own"]["names"]
+
+    def test_a_save_from_an_older_page_keeps_what_was_saved_meanwhile(self):
+        older = self.settings({})
+        self.save({"budget-Wohnen": "900", "names": "Erika Muster"})
+
+        response, _ = self.post("/settings", {**older, "budget-Freizeit": "50"})
+
+        self.assertEqual(response.status, 303)
+        self.assertEqual(
+            self.stored(),
+            ({"Wohnen": "900", "Freizeit": "50"}, [], ["Erika Muster"]),
+        )
+
+    def test_ibans_and_names_are_kept_each_on_its_own(self):
+        iban, other = "DE00000000000000000000", "DE11111111111111111111"
+        for changed, typed, meanwhile, kept in (
+            ("ibans", iban, {"names": "Erika"}, ([iban], ["Erika"])),
+            ("names", "Alex", {"ibans": other}, ([other], ["Alex"])),
+        ):
+            with self.subTest(changed=changed):
+                (self.folder / "unser-geld.json").unlink(missing_ok=True)
+                older = self.settings({})
+                self.save(meanwhile)
+
+                self.post("/settings", {**older, changed: typed})
+
+                self.assertEqual(self.stored()[1:], kept)
+
+    def test_other_line_breaks_are_no_change(self):
+        self.save({"names": "Erika\r\nAlex"})
+        for sent, shown in (("\r\n", "\n"), ("\n", "\r\n")):
+            with self.subTest(sent=sent, shown=shown):
+                older = self.settings({})
+                older["names"] = sent.join(["Erika", "Alex"])
+                older["shown-names"] = shown.join(["Erika", "Alex"])
+                self.save({"names": "Kim"})
+
+                self.post("/settings", older)
+
+                self.assertEqual(self.stored()[2], ["Kim"])
+                self.save({"names": "Erika\r\nAlex"})
+
+    def test_a_refused_page_still_keeps_what_was_saved_meanwhile(self):
+        older = self.settings({})
+        self.save({"budget-Wohnen": "900", "names": "Erika"})
+        response, body = self.post("/settings", {**older, "budget-Freizeit": "x"})
         self.assertEqual(response.status, 400)
-        self.assertIn("Der Betrag fehlt", body)
-        self.assertEqual(self.budgets(), {"Wohnen": "900"})
-        self.assertEqual(self.budget_fields(body)["Wohnen"], "900,00")
+
+        fixed = {**self.shown(body), "csrf": self.csrf(), "budget-Freizeit": "50"}
+        response, _ = self.post("/settings", fixed)
+
+        self.assertEqual(response.status, 303)
+        self.assertEqual(
+            self.stored(), ({"Wohnen": "900", "Freizeit": "50"}, [], ["Erika"])
+        )
+
+    def test_an_untouched_setting_is_neither_written_nor_checked(self):
+        own = {"ibans": ["kaputt"], "names": []}
+        data = {"version": 1, "rules": [], "budgets": {"Wohnen": "12.345"}}
+        (self.folder / "unser-geld.json").write_text(
+            json.dumps({**data, "decisions": [], "own": own}), encoding="utf-8"
+        )
+
+        response, _ = self.save({"budget-Freizeit": "50"})
+
+        self.assertEqual(response.status, 303)
+        self.assertEqual(
+            self.stored(), ({"Wohnen": "12.345", "Freizeit": "50"}, ["kaputt"], [])
+        )
+
+    def test_a_request_lacking_a_settings_field_stores_nothing(self):
+        filled = {f"budget-{name}": "900" for name in CATEGORIES}
+        filled |= {"ibans": "DE00 0000 0000 0000 0000 00", "names": "Erika Muster"}
+        self.save(filled)
+        before = self.data()
+        stored = dict.fromkeys((f"budget-{name}" for name in CATEGORIES), "900,00")
+        stored |= {"ibans": "DE00000000000000000000", "names": "Erika Muster"}
+        for field in BLANK:
+            with self.subTest(field=field):
+                # Changed, so that storing the other fields would show.
+                form = self.settings(
+                    {"budget-Wohnen": "1", "budget-Freizeit": "2", "names": "Alex"}
+                )
+                del form[field]
+
+                response, body = self.post("/settings", form)
+
+                self.assertEqual(response.status, 400)
+                name = field.removeprefix("shown-")
+                message = {
+                    "ibans": "Die eigenen IBANs fehlen",
+                    "names": "Die eigenen Namen fehlen",
+                }.get(name, f"Budget {name.removeprefix('budget-')}: Der Betrag fehlt")
+                self.assertIn(message, body)
+                self.assertEqual(self.data(), before)
+                if field == name:
+                    self.assertEqual(self.shown(body)[field], stored[field])
 
     def test_an_empty_budget_takes_it_away(self):
         self.set_budget("Wohnen", "900")
+        self.set_budget("Freizeit", "50")
 
         response, _ = self.set_budget("Wohnen", " ")
 
         self.assertEqual(response.status, 303)
-        self.assertEqual(self.budgets(), {})
+        self.assertEqual(self.budgets(), {"Freizeit": "50"})
+
+    def test_one_invalid_field_leaves_the_data_file_unchanged(self):
+        self.save({"budget-Wohnen": "900", "names": "Erika Muster"})
+        before = self.data()
+        for field, typed, message in (
+            ("budget-Freizeit", "12 Euro", "Budget Freizeit: Kein Betrag: 12 Euro"),
+            ("budget-Freizeit", "-5", "Budget Freizeit: Ein Budget kann nicht negativ"),
+            ("ibans", "DE11 1111", "Keine IBAN: DE11 1111"),
+        ):
+            with self.subTest(typed=typed):
+                # Valid changes before and behind the invalid field.
+                response, body = self.save(
+                    {"budget-Wohnen": "1", "names": "Alex", field: typed}
+                )
+
+                self.assertEqual(response.status, 400)
+                self.assertIn(message, body)
+                self.assertEqual(self.data(), before)
+
+    def test_the_first_invalid_field_of_the_page_is_named(self):
+        for first, second, message in (
+            ("-5", "x", "Budget Wohnen: Ein Budget kann nicht negativ sein"),
+            ("x", "-5", "Budget Wohnen: Kein Betrag: x"),
+        ):
+            with self.subTest(first=first, second=second):
+                _, body = self.save(
+                    {
+                        "budget-Wohnen": first,
+                        "budget-Lebensmittel": second,
+                        "ibans": "falsch",
+                    }
+                )
+
+                self.assertIn(message, body)
+                self.assertNotIn("Budget Lebensmittel:", body)
+                self.assertNotIn("Keine IBAN", body)
 
     def test_a_refused_budget_comes_back_as_typed_and_changes_nothing(self):
         self.write("a.csv", row("02.11.2026", "-5,00"))
@@ -595,7 +763,7 @@ class ServerTest(unittest.TestCase):
                 response, body = self.set_budget("Wohnen", typed, monat="2026-11")
 
                 self.assertEqual(response.status, 400)
-                self.assertIn(message, body)
+                self.assertIn(f"Budget Wohnen: {message}", body)
                 escaped = html.escape(typed)
                 fields = self.budget_fields(body)
                 self.assertEqual(
@@ -871,8 +1039,12 @@ class ServerTest(unittest.TestCase):
         [settings] = re.findall(
             r"<summary>Einstellungen</summary>(.*?)</details>", page, re.DOTALL
         )
-        self.assertEqual(settings.count('action="/budget"'), 5)
-        self.assertEqual(page.count('action="/budget"'), 5)
+        self.assertEqual(settings.count("<form "), 1)
+        self.assertEqual(settings.count('action="/settings"'), 1)
+        self.assertEqual(list(self.budget_fields(settings)), list(CATEGORIES))
+        self.assertEqual(
+            re.findall(r"<button[^>]*>(.*?)</button>", settings), ["Speichern"]
+        )
 
     def test_several_names_are_joined_and_take_the_plural(self):
         names = ("Wohnen", "Lebensmittel", "Mobilität")
@@ -948,9 +1120,7 @@ class ServerTest(unittest.TestCase):
         self.folder.chmod(0o500)
         self.addCleanup(self.folder.chmod, 0o700)
 
-        response, body = self.post(
-            "/budget", {"csrf": csrf, "category": "Wohnen", "amount": "1.234,5"}
-        )
+        response, body = self.save({"csrf": csrf, "budget-Wohnen": "1.234,5"})
 
         self.assertEqual(response.status, 500)
         self.assertEqual(self.budget_fields(body)["Wohnen"], "1.234,5")
