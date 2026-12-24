@@ -250,8 +250,9 @@ class ServerTest(unittest.TestCase):
         response = connection.getresponse()
         return response, response.read().decode("utf-8")
 
-    def csrf(self):
-        match = re.search(r'name="csrf" value="([^"]+)"', self.page())
+    def csrf(self, page=None):
+        """The token in the page, without one in a freshly loaded page."""
+        match = re.search(r'name="csrf" value="([^"]+)"', page or self.page())
         return match[1] if match else ""
 
     def data(self):
@@ -605,8 +606,8 @@ class ServerTest(unittest.TestCase):
                 self.assertIn(RESTARTED, body)
                 self.assertNotIn(" open>", body)
                 self.assertEqual(self.data(), before)
-                csrf = re.search(r'name="csrf" value="([^"]+)"', body)[1]
-                response, _ = self.post(path, {"csrf": csrf, "token": token})
+                form = {"csrf": self.csrf(body), "token": token}
+                response, _ = self.post(path, form)
                 self.assertEqual(response.status, 303)
                 self.assertEqual("Nicht gezählt (1)" in self.page(), left_out)
 
