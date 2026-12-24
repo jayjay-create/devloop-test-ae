@@ -459,16 +459,34 @@ def budget_field(category: str) -> str:
     return f"budget-{category}"
 
 
-def _budgets(view: View, typed: dict[str, str]) -> str:
+def shown_field(name: str) -> str:
+    """The name under which the settings form sends back what a field showed."""
+    return f"shown-{name}"
+
+
+def _values(name: str, stored: str, sent: dict[str, str]) -> tuple[str, str]:
+    """What a settings field holds and the hidden field that says what it showed.
+
+    A refused page keeps what its form sent as shown: only that way an
+    untouched field still counts as untouched when the form is sent again.
+    """
+    value, shown = stored, stored
+    if name in sent:
+        value, shown = sent[name], sent.get(shown_field(name), stored)
+    hidden = f'<input type="hidden" name="{shown_field(name)}" value="{escape(shown)}">'
+    return value, hidden
+
+
+def _budgets(view: View, sent: dict[str, str]) -> str:
     stored = dict(view.budgets)
     fields = []
     for name in CATEGORIES:
-        value = format_amount(stored[name]) if name in stored else ""
-        value = typed.get(budget_field(name), value)
+        amount = format_amount(stored[name]) if name in stored else ""
+        value, shown = _values(budget_field(name), amount, sent)
         fields.append(
             f'<label class="budget">Budget {name} in Euro'
             f'<input name="{budget_field(name)}" inputmode="decimal" '
-            f'autocomplete="off" value="{escape(value)}"></label>'
+            f'autocomplete="off" value="{escape(value)}"></label>{shown}'
         )
     hint = "Ein Budget gilt für jeden Monat. Ein leeres Feld heißt: kein Budget."
     return f"<p><small>{hint}</small></p>{''.join(fields)}"
@@ -477,13 +495,13 @@ def _budgets(view: View, typed: dict[str, str]) -> str:
 def _settings(view: View, csrf: str, typed: dict[str, str] | None) -> str:
     """One form, so that one button saves all of it."""
     sent = typed or {}
-    ibans = sent.get("ibans", "\n".join(view.own_ibans))
-    names = sent.get("names", "\n".join(view.own_names))
+    ibans, shown_ibans = _values("ibans", "\n".join(view.own_ibans), sent)
+    names, shown_names = _values("names", "\n".join(view.own_names), sent)
     form = (
         f'<form method="post" action="/settings">{_hidden(csrf, view.month)}'
         f"{_budgets(view, sent)}"
-        f"{_area('ibans', 'Eigene IBANs, eine je Zeile', ibans)}"
-        f"{_area('names', 'Eigene Namen, einer je Zeile', names)}"
+        f"{_area('ibans', 'Eigene IBANs, eine je Zeile', ibans)}{shown_ibans}"
+        f"{_area('names', 'Eigene Namen, einer je Zeile', names)}{shown_names}"
         "<button>Speichern</button></form>"
     )
     return _fold("Einstellungen", form, typed is not None)

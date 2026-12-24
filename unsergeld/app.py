@@ -50,17 +50,25 @@ def _accounts(statements: Sequence[Statement]) -> set[str]:
     }
 
 
-def _own(ibans: tuple[str, ...], names: tuple[str, ...]) -> Own:
+def _ibans(typed: tuple[str, ...]) -> tuple[str, ...]:
     """As typed into a form: empty lines and repeats are dropped."""
     checked = []
-    for text in ibans:
+    for text in typed:
         iban = normalise_iban(text)
         if iban and not _IBAN.fullmatch(iban):
             raise InputError(f"Keine IBAN: {text.strip()}")
         checked.append(iban)
+    return tuple(dict.fromkeys(filter(None, checked)))
+
+
+def _names(typed: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(filter(None, (name.strip() for name in typed))))
+
+
+def _own(own: Own, ibans: tuple[str, ...] | None, names: tuple[str, ...] | None) -> Own:
     return Own(
-        tuple(dict.fromkeys(filter(None, checked))),
-        tuple(dict.fromkeys(filter(None, (name.strip() for name in names)))),
+        own.ibans if ibans is None else _ibans(ibans),
+        own.names if names is None else _names(names),
     )
 
 
@@ -173,7 +181,7 @@ class Household:
             case SetBudget(category, amount):
                 return _budget(data, category, amount)
             case SetOwn(ibans, names):
-                return replace(data, own=_own(ibans, names))
+                return replace(data, own=_own(data.own, ibans, names))
 
     def _decide(self, data: Data, wanted: str, counts: bool) -> Data:
         keyed, _ = self._find(data, wanted)

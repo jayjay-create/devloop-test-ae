@@ -1273,6 +1273,16 @@ class BudgetTest(CategoryCase):
 
         self.assertEqual((self.folder / "unser-geld.json").read_bytes(), before)
 
+    def test_a_part_of_the_own_accounts_that_is_not_set_stays(self):
+        self.household.apply(SetOwn(("DE00000000000000000000",), ("Erika Muster",)))
+
+        self.household.apply(SetOwn(None, ("Alex Muster",)))
+        self.household.apply(SetOwn(("DE11111111111111111111",), None))
+
+        view = self.household.view()
+        self.assertEqual(view.own_ibans, ("DE11111111111111111111",))
+        self.assertEqual(view.own_names, ("Alex Muster",))
+
     def test_a_budget_that_cannot_be_is_refused(self):
         self.budget("Wohnen", "900")
         before = (self.folder / "unser-geld.json").read_bytes()

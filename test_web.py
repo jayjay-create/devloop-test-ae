@@ -22,10 +22,9 @@ HEADER = (
 )
 TODAY = date(2026, 12, 23)
 CATEGORIES = ("Wohnen", "Lebensmittel", "Mobilität", "Freizeit", "Sonstiges")
-# The settings form with nothing typed into it.
-BLANK = dict.fromkeys(
-    [*(f"budget-{name}" for name in CATEGORIES), "ibans", "names"], ""
-)
+# The settings form with nothing typed into it: each field and what it showed.
+FIELDS = (*(f"budget-{name}" for name in CATEGORIES), "ibans", "names")
+BLANK = dict.fromkeys([*FIELDS, *(f"shown-{name}" for name in FIELDS)], "")
 
 
 def row(day, amount, counterparty="Beispielladen", purpose="Einkauf"):
@@ -254,7 +253,11 @@ class ServerTest(unittest.TestCase):
         areas = re.findall(
             r'<textarea name="(\w+)"[^>]*>\n(.*?)</textarea>', page, re.DOTALL
         )
-        return {name: html.unescape(value) for name, value in [*fields, *areas]}
+        hidden = re.findall(
+            r'<input type="hidden" name="(shown-[^"]+)" value="([^"]*)"', page
+        )
+        found = [*fields, *areas, *hidden]
+        return {name: html.unescape(value) for name, value in found}
 
     def settings(self, changes):
         """The settings form as the page shows it, with the changes typed into it."""
@@ -599,9 +602,85 @@ class ServerTest(unittest.TestCase):
             },
         )
 
-    def test_a_request_lacking_a_settings_field_stores_nothing(self):
+    def stored(self):
+        data = json.loads(self.data())
+        return data["budgets"], data["own"]["ibans"], data["own"]["names"]
+
+    def test_a_save_from_an_older_page_keeps_what_was_saved_meanwhile(self):
+        older = self.settings({})
         self.save({"budget-Wohnen": "900", "names": "Erika Muster"})
+
+        response, _ = self.post("/settings", {**older, "budget-Freizeit": "50"})
+
+        self.assertEqual(response.status, 303)
+        self.assertEqual(
+            self.stored(),
+            ({"Wohnen": "900", "Freizeit": "50"}, [], ["Erika Muster"]),
+        )
+
+    def test_ibans_and_names_are_kept_each_on_its_own(self):
+        iban, other = "DE00000000000000000000", "DE11111111111111111111"
+        for changed, typed, meanwhile, kept in (
+            ("ibans", iban, {"names": "Erika"}, ([iban], ["Erika"])),
+            ("names", "Alex", {"ibans": other}, ([other], ["Alex"])),
+        ):
+            with self.subTest(changed=changed):
+                (self.folder / "unser-geld.json").unlink(missing_ok=True)
+                older = self.settings({})
+                self.save(meanwhile)
+
+                self.post("/settings", {**older, changed: typed})
+
+                self.assertEqual(self.stored()[1:], kept)
+
+    def test_other_line_breaks_are_no_change(self):
+        self.save({"names": "Erika\r\nAlex"})
+        for sent, shown in (("\r\n", "\n"), ("\n", "\r\n")):
+            with self.subTest(sent=sent, shown=shown):
+                older = self.settings({})
+                older["names"] = sent.join(["Erika", "Alex"])
+                older["shown-names"] = shown.join(["Erika", "Alex"])
+                self.save({"names": "Kim"})
+
+                self.post("/settings", older)
+
+                self.assertEqual(self.stored()[2], ["Kim"])
+                self.save({"names": "Erika\r\nAlex"})
+
+    def test_a_refused_page_still_keeps_what_was_saved_meanwhile(self):
+        older = self.settings({})
+        self.save({"budget-Wohnen": "900", "names": "Erika"})
+        response, body = self.post("/settings", {**older, "budget-Freizeit": "x"})
+        self.assertEqual(response.status, 400)
+
+        fixed = {**self.shown(body), "csrf": self.csrf(), "budget-Freizeit": "50"}
+        response, _ = self.post("/settings", fixed)
+
+        self.assertEqual(response.status, 303)
+        self.assertEqual(
+            self.stored(), ({"Wohnen": "900", "Freizeit": "50"}, [], ["Erika"])
+        )
+
+    def test_an_untouched_setting_is_neither_written_nor_checked(self):
+        own = {"ibans": ["kaputt"], "names": []}
+        data = {"version": 1, "rules": [], "budgets": {"Wohnen": "12.345"}}
+        (self.folder / "unser-geld.json").write_text(
+            json.dumps({**data, "decisions": [], "own": own}), encoding="utf-8"
+        )
+
+        response, _ = self.save({"budget-Freizeit": "50"})
+
+        self.assertEqual(response.status, 303)
+        self.assertEqual(
+            self.stored(), ({"Wohnen": "12.345", "Freizeit": "50"}, ["kaputt"], [])
+        )
+
+    def test_a_request_lacking_a_settings_field_stores_nothing(self):
+        filled = {f"budget-{name}": "900" for name in CATEGORIES}
+        filled |= {"ibans": "DE00 0000 0000 0000 0000 00", "names": "Erika Muster"}
+        self.save(filled)
         before = self.data()
+        stored = self.shown(self.page())
         for field in BLANK:
             with self.subTest(field=field):
                 # Changed, so that storing the other fields would show.
@@ -613,13 +692,15 @@ class ServerTest(unittest.TestCase):
                 response, body = self.post("/settings", form)
 
                 self.assertEqual(response.status, 400)
-                name = field.removeprefix("budget-")
+                name = field.removeprefix("shown-")
                 message = {
                     "ibans": "Die eigenen IBANs fehlen",
                     "names": "Die eigenen Namen fehlen",
-                }.get(field, f"Budget {name}: Der Betrag fehlt")
+                }.get(name, f"Budget {name.removeprefix('budget-')}: Der Betrag fehlt")
                 self.assertIn(message, body)
                 self.assertEqual(self.data(), before)
+                if field == name:
+                    self.assertEqual(self.shown(body)[field], stored[field])
 
     def test_an_empty_budget_takes_it_away(self):
         self.set_budget("Wohnen", "900")
@@ -628,8 +709,7 @@ class ServerTest(unittest.TestCase):
         response, _ = self.set_budget("Wohnen", " ")
 
         self.assertEqual(response.status, 303)
-        # The untouched field comes back from the page with its cents.
-        self.assertEqual(self.budgets(), {"Freizeit": "50.00"})
+        self.assertEqual(self.budgets(), {"Freizeit": "50"})
 
     def test_one_invalid_field_leaves_the_data_file_unchanged(self):
         self.save({"budget-Wohnen": "900", "names": "Erika Muster"})

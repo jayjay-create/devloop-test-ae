@@ -23,7 +23,7 @@ from unsergeld.model import (
     SetBudget,
     SetOwn,
 )
-from unsergeld.web.page import budget_field, render
+from unsergeld.web.page import budget_field, render, shown_field
 
 _HEADERS = {
     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; "
@@ -43,19 +43,22 @@ def _field(fields: dict[str, list[str]], name: str) -> str:
     return fields.get(name, [""])[0]
 
 
-def _lines(fields: dict[str, list[str]], name: str, missing: str) -> tuple[str, ...]:
-    if name not in fields:
+def _changed(
+    fields: dict[str, list[str]], name: str, missing: str
+) -> tuple[str, ...] | None:
+    """The lines of a settings field, None where they are those the page showed."""
+    if name not in fields or shown_field(name) not in fields:
         # A field that was not sent is not one that was emptied.
         raise InputError(missing)
-    return tuple(_field(fields, name).splitlines())
+    typed = tuple(_field(fields, name).splitlines())
+    # By lines: a browser sends other line breaks than the page holds.
+    shown = tuple(_field(fields, shown_field(name)).splitlines())
+    return None if typed == shown else typed
 
 
-def _budget(fields: dict[str, list[str]], category: str) -> Decimal | None:
+def _budget(category: str, typed: tuple[str, ...]) -> Decimal | None:
     """The amount as typed; an empty field takes the budget away."""
-    name = budget_field(category)
-    if name not in fields:
-        raise InputError(f"Budget {category}: Der Betrag fehlt")
-    text = _field(fields, name).strip()
+    text = "".join(typed).strip()
     if not text:
         return None
     try:
@@ -71,13 +74,18 @@ def _budget(fields: dict[str, list[str]], category: str) -> Decimal | None:
 
 
 def _settings(fields: dict[str, list[str]]) -> tuple[Command, ...]:
-    """In the order of the page."""
-    budgets = [SetBudget(name, _budget(fields, name)) for name in CATEGORIES]
+    """What was changed on the page, in its order."""
+    commands: list[Command] = []
+    for name in CATEGORIES:
+        missing = f"Budget {name}: Der Betrag fehlt"
+        typed = _changed(fields, budget_field(name), missing)
+        if typed is not None:
+            commands.append(SetBudget(name, _budget(name, typed)))
     own = SetOwn(
-        _lines(fields, "ibans", "Die eigenen IBANs fehlen"),
-        _lines(fields, "names", "Die eigenen Namen fehlen"),
+        _changed(fields, "ibans", "Die eigenen IBANs fehlen"),
+        _changed(fields, "names", "Die eigenen Namen fehlen"),
     )
-    return (*budgets, own)
+    return (*commands, own)
 
 
 # What the form sent to each address asks for.
