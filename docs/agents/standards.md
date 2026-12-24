@@ -9,3 +9,4 @@
 - Where a page could not read part of its input, it says nothing that holds only for complete input (no all-clear, no "there is nothing").
 - A form that sends several stored values at once writes only the ones changed on that page; an untouched one keeps what is stored meanwhile.
 - A browser test of saving loads the page afresh before it reads the values, since a refused page shows the typed values too.
+- A test of a value sent emptied goes on to save it and reads what is stored; a field that only looks empty can leave the old value in place.

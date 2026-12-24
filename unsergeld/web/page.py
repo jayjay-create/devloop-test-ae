@@ -435,7 +435,7 @@ def _income(view: View, forms: _Forms) -> str:
 _KINDS = {"transfer": "Umbuchung", "excluded": "ausgeschlossen"}
 
 
-def _not_counted(view: View, csrf: str) -> str:
+def _not_counted(view: View, csrf: str, pressed: str) -> str:
     if not view.not_counted:
         return ""
     items = "".join(
@@ -445,7 +445,11 @@ def _not_counted(view: View, csrf: str) -> str:
         f"{_button('/confirm', 'Doch mitzählen', entry.token, view.month, csrf)}</li>"
         for entry in view.not_counted
     )
-    return _fold(f"Nicht gezählt ({len(view.not_counted)})", f"<ul>{items}</ul>")
+    return _fold(
+        f"Nicht gezählt ({len(view.not_counted)})",
+        f"<ul>{items}</ul>",
+        unfolded=any(entry.token == pressed for entry in view.not_counted),
+    )
 
 
 def _area(name: str, label: str, content: str) -> str:
@@ -469,6 +473,7 @@ def _values(name: str, stored: str, sent: dict[str, str]) -> tuple[str, str]:
 
     A refused page keeps what its form sent as shown: only that way an
     untouched field still counts as untouched when the form is sent again.
+    Where sent says nothing about that, what is stored counts as shown.
     """
     value, shown = stored, stored
     if name in sent:
@@ -531,12 +536,15 @@ def render(
     csrf: str = "",
     typed: dict[str, str] | None = None,
     chosen: tuple[str, str] | None = None,
+    pressed: str = "",
 ) -> str:
     """Without a view the page holds the message only.
 
     typed: what a refused settings form held, by field name, shown in place of
     what is stored.
     chosen: the same for a refused category form, as token and category.
+    pressed: the booking whose button has to be pressed again; the list that
+    holds it is unfolded if it is the one of what is not counted.
     """
     choice = body = ""
     if view is not None and view.data_error:
@@ -552,7 +560,7 @@ def render(
             + _figures(view, today, forms)
             + _asks(view, today, csrf)
             + _income(view, forms)
-            + _not_counted(view, csrf)
+            + _not_counted(view, csrf, pressed)
             + _settings(view, csrf, typed)
         )
     return (
