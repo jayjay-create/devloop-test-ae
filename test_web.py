@@ -556,6 +556,12 @@ class ServerTest(unittest.TestCase):
         self.save({"budget-Wohnen": "1", "ibans": other, "names": "Alex"})
         _, body = self.post("/settings", older)
 
+        # What the old page sent, also where it is no longer what is stored.
+        shown = self.shown(body)
+        self.assertEqual(
+            (shown["budget-Wohnen"], shown["ibans"].strip(), shown["names"].strip()),
+            ("900,00", iban, "Erika"),
+        )
         response, _ = self.post(
             "/settings", {**self.shown(body), "csrf": self.csrf(body)}
         )
@@ -668,6 +674,9 @@ class ServerTest(unittest.TestCase):
 
         self.assertEqual(self.budget_fields(body)["Wohnen"], "")
         self.assertIn('<details class="more" open><summary>Einstellungen', body)
+        response, _ = self.post("/settings", {**self.shown(body), "csrf": self.csrf()})
+        self.assertEqual(response.status, 303)
+        self.assertEqual(self.budgets(), {})
 
     def test_an_old_budget_form_gets_the_note_and_keeps_the_amount(self):
         self.save({"budget-Wohnen": "900", "names": "Erika"})
