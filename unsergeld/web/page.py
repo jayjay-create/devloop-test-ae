@@ -101,7 +101,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-vis
 outline-offset:2px}
 .doubt{color:var(--warn)}
 label{display:block;margin:16px 0}
-.budget{margin:8px 0 0}
+.budget{margin:0;padding-top:8px}
 textarea{display:block;width:100%}
 """
 
