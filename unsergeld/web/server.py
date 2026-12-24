@@ -11,9 +11,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs
 
-from unsergeld.app import Household
+from unsergeld.app import Household, check_budget
 from unsergeld.german import InputError, parse_amount
 from unsergeld.model import (
+    CATEGORIES,
     Categorise,
     Command,
     Confirm,
@@ -22,7 +23,7 @@ from unsergeld.model import (
     SetBudget,
     SetOwn,
 )
-from unsergeld.web.page import render
+from unsergeld.web.page import budget_field, render
 
 _HEADERS = {
     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; "
@@ -42,35 +43,51 @@ def _field(fields: dict[str, list[str]], name: str) -> str:
     return fields.get(name, [""])[0]
 
 
-def _lines(fields: dict[str, list[str]], name: str) -> tuple[str, ...]:
+def _lines(fields: dict[str, list[str]], name: str, missing: str) -> tuple[str, ...]:
+    if name not in fields:
+        # A field that was not sent is not one that was emptied.
+        raise InputError(missing)
     return tuple(_field(fields, name).splitlines())
 
 
-def _budget(fields: dict[str, list[str]]) -> Decimal | None:
+def _budget(fields: dict[str, list[str]], category: str) -> Decimal | None:
     """The amount as typed; an empty field takes the budget away."""
-    if "amount" not in fields:
-        # A field that was not sent is not one that was emptied.
-        raise InputError("Der Betrag fehlt")
-    text = _field(fields, "amount").strip()
+    name = budget_field(category)
+    if name not in fields:
+        raise InputError(f"Budget {category}: Der Betrag fehlt")
+    text = _field(fields, name).strip()
     if not text:
         return None
     try:
-        return parse_amount(text)
+        amount = parse_amount(text)
     except ValueError:
         raise InputError(
-            f"Kein Betrag: {text}. Schreibt ihn wie 900 oder 1.200,50."
+            f"Budget {category}: Kein Betrag: {text}. "
+            "Schreibt ihn wie 900 oder 1.200,50."
         ) from None
+    # Here already, so that the first invalid field of the page is the one named.
+    check_budget(category, amount)
+    return amount
+
+
+def _settings(fields: dict[str, list[str]]) -> tuple[Command, ...]:
+    """In the order of the page."""
+    budgets = [SetBudget(name, _budget(fields, name)) for name in CATEGORIES]
+    own = SetOwn(
+        _lines(fields, "ibans", "Die eigenen IBANs fehlen"),
+        _lines(fields, "names", "Die eigenen Namen fehlen"),
+    )
+    return (*budgets, own)
 
 
 # What the form sent to each address asks for.
-_COMMANDS: dict[str, Callable[[dict[str, list[str]]], Command]] = {
-    "/confirm": lambda fields: Confirm(_field(fields, "token")),
-    "/exclude": lambda fields: Exclude(_field(fields, "token")),
-    "/categorise": lambda fields: Categorise(
-        _field(fields, "token"), _field(fields, "category")
+_COMMANDS: dict[str, Callable[[dict[str, list[str]]], tuple[Command, ...]]] = {
+    "/confirm": lambda fields: (Confirm(_field(fields, "token")),),
+    "/exclude": lambda fields: (Exclude(_field(fields, "token")),),
+    "/categorise": lambda fields: (
+        Categorise(_field(fields, "token"), _field(fields, "category")),
     ),
-    "/budget": lambda fields: SetBudget(_field(fields, "category"), _budget(fields)),
-    "/own": lambda fields: SetOwn(_lines(fields, "ibans"), _lines(fields, "names")),
+    "/settings": _settings,
 }
 
 
@@ -157,21 +174,19 @@ class _Handler(BaseHTTPRequestHandler):
         except ValueError:
             month = None
         # A refused form comes back as it was sent.
-        typed, chosen, budget = None, None, None
-        if self.path == "/budget" and "amount" in fields:
-            budget = (_field(fields, "category"), _field(fields, "amount"))
-        elif self.path == "/own":
-            typed = (_field(fields, "ibans"), _field(fields, "names"))
+        typed, chosen = None, None
+        if self.path == "/settings":
+            typed = {name: values[0] for name, values in fields.items()}
         elif self.path == "/categorise":
             chosen = (_field(fields, "token"), _field(fields, "category"))
         try:
-            self._household.apply(_COMMANDS[self.path](fields))
+            self._household.apply(*_COMMANDS[self.path](fields))
         except InputError as error:
-            self._show(HTTPStatus.BAD_REQUEST, month, str(error), typed, chosen, budget)
+            self._show(HTTPStatus.BAD_REQUEST, month, str(error), typed, chosen)
         except OSError:
             message = "Die Änderung konnte nicht gespeichert werden"
             status = HTTPStatus.INTERNAL_SERVER_ERROR
-            self._show(status, month, message, typed, chosen, budget)
+            self._show(status, month, message, typed, chosen)
         else:
             back = f"/?monat={month.year:04}-{month.month:02}" if month else "/"
             self._answer(HTTPStatus.SEE_OTHER, "", {"Location": back})
@@ -181,16 +196,15 @@ class _Handler(BaseHTTPRequestHandler):
         status: int,
         month: Month | None,
         message: str,
-        typed: tuple[str, str] | None = None,
+        typed: dict[str, str] | None = None,
         chosen: tuple[str, str] | None = None,
-        budget: tuple[str, str] | None = None,
     ) -> None:
         try:
             view = self._household.view(month)
         except OSError:
             status = HTTPStatus.INTERNAL_SERVER_ERROR
             view, message = None, "Der Ordner kann nicht gelesen werden"
-        page = render(view, self._today(), message, self._csrf, typed, chosen, budget)
+        page = render(view, self._today(), message, self._csrf, typed, chosen)
         self._answer(status, page)
 
     def send_error(

@@ -205,6 +205,35 @@ class PageTest(unittest.TestCase):
                         expect(said).to_have_css("color", f"rgb({colour})")
             browser.close()
 
+    def test_several_budgets_are_saved_by_one_click_or_by_enter(self):
+        typed = {"Wohnen": "900,00", "Freizeit": "50,00", "Sonstiges": "1.200,50"}
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            for way in ("click", "enter"):
+                with self.subTest(way=way):
+                    (self.folder / "unser-geld.json").unlink(missing_ok=True)
+                    page = browser.new_page()
+                    page.goto(self.url + "?monat=2026-11")
+                    page.get_by_text("Einstellungen").click()
+                    fields = {
+                        name: page.get_by_label(f"Budget {name} in Euro")
+                        for name in typed
+                    }
+                    for name, amount in typed.items():
+                        fields[name].fill(amount)
+
+                    with page.expect_navigation():
+                        if way == "click":
+                            page.get_by_role("button", name="Speichern").click()
+                        else:
+                            fields["Freizeit"].press("Enter")
+
+                    page.get_by_text("Einstellungen").click()
+                    for name, amount in typed.items():
+                        expect(fields[name]).to_have_value(amount)
+                    page.close()
+            browser.close()
+
     def test_nothing_breaks_apart_or_scrolls_sideways_at_320_pixels(self):
         (self.folder / "gross.csv").write_bytes(LARGE.encode("cp1252"))
         # So that the page also holds cards of both kinds and a booking not counted.
